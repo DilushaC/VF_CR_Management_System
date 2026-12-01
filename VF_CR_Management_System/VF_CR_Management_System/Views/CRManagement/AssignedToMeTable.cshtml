@@ -106,11 +106,22 @@
         return int.TryParse(tail, out var n) ? n : 0;
     }
 
+    // Sort all rows newest-first before anything else happens, so both tabs inherit
+    // descending order by default (RequestedDate desc, then CR sequence desc as a tiebreaker).
+    crs = crs
+        .OrderByDescending(c => c.RequestedDate)
+        .ThenByDescending(c => CrSeq(c.CRNumber))
+        .ToList();
+
     var totalCount = crs.Count;
     var pendingCount = crs.Count(c => GroupOf(c.Status, c.Priority) == "pending");
     var progressCount = crs.Count(c => GroupOf(c.Status, c.Priority) == "progress");
     var attentionCount = crs.Count(c => GroupOf(c.Status, c.Priority) == "attention");
     var doneCount = crs.Count(c => GroupOf(c.Status, c.Priority) == "done");
+
+    // Split for the two tabs. "Pending my action" = rows in pendingApprovalCrIds.
+    var pendingActionCrs = crs.Where(c => pendingApprovalCrIds.Contains(c.CRID)).ToList();
+    var pendingActionCount = pendingActionCrs.Count;
 }
 
 @Html.AntiForgeryToken()
@@ -287,6 +298,66 @@
         color: var(--cr-muted);
     }
 
+    /* ===== Tabs ===== */
+    .cr-tabs {
+        display: flex;
+        gap: .5rem;
+        margin-bottom: 1rem;
+        border-bottom: 1px solid var(--cr-line);
+    }
+
+    .cr-tab-btn {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        padding: .7rem 1.1rem;
+        font-weight: 600;
+        font-size: .92rem;
+        color: var(--cr-muted);
+        border-bottom: 2px solid transparent;
+        display: inline-flex;
+        align-items: center;
+        gap: .5rem;
+        cursor: pointer;
+        margin-bottom: -1px;
+    }
+
+        .cr-tab-btn:hover {
+            color: var(--cr-ink);
+        }
+
+        .cr-tab-btn.is-active {
+            color: var(--cr-accent);
+            border-bottom-color: var(--cr-accent);
+        }
+
+    .cr-tab-count {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 22px;
+        height: 22px;
+        padding: 0 .4rem;
+        border-radius: 999px;
+        font-size: .75rem;
+        font-weight: 700;
+        background: var(--cr-surface);
+        color: var(--cr-muted);
+    }
+
+    .cr-tab-btn.is-active .cr-tab-count {
+        background: var(--cr-accent);
+        color: #fff;
+    }
+
+    .cr-tab-pane {
+        display: none;
+    }
+
+        .cr-tab-pane.is-active {
+            display: block;
+        }
+
     /* ===== Table shell ===== */
     .cr-table-wrap {
         border: 1px solid var(--cr-line);
@@ -375,7 +446,7 @@
     }
 
     /* ===== Table ===== */
-    #basic-datatable {
+    table.cr-table {
         --bs-table-bg: transparent;
         --bs-table-accent-bg: transparent;
         --bs-table-hover-bg: transparent;
@@ -384,7 +455,7 @@
         border-spacing: 0;
     }
 
-        #basic-datatable > thead > tr > th {
+        table.cr-table > thead > tr > th {
             padding: .8rem 1rem;
             font-size: .8rem;
             font-weight: 600;
@@ -395,53 +466,53 @@
             border-bottom: 1px solid var(--cr-line);
         }
 
-        #basic-datatable > tbody > tr > td {
+        table.cr-table > tbody > tr > td {
             padding: .85rem 1rem;
             vertical-align: middle;
             border-bottom: 1px solid var(--cr-line);
             background: transparent;
         }
 
-        #basic-datatable > tbody > tr:last-child > td {
+        table.cr-table > tbody > tr:last-child > td {
             border-bottom: 0;
         }
 
-        #basic-datatable > tbody > tr.cr-row.is-clickable {
+        table.cr-table > tbody > tr.cr-row.is-clickable {
             cursor: pointer;
         }
 
-        #basic-datatable > tbody > tr:hover > td {
+        table.cr-table > tbody > tr:hover > td {
             background: var(--cr-hover);
         }
 
         /* Emergency rows get a red edge */
-        #basic-datatable > tbody > tr.is-emergency > td:first-child {
+        table.cr-table > tbody > tr.is-emergency > td:first-child {
             box-shadow: inset 4px 0 0 var(--cr-bad);
         }
 
         /* Sticky Actions column */
-        #basic-datatable > thead > tr > th:last-child,
-        #basic-datatable > tbody > tr > td:last-child {
+        table.cr-table > thead > tr > th:last-child,
+        table.cr-table > tbody > tr > td:last-child {
             position: sticky;
             right: 0;
             z-index: 2;
         }
 
-        #basic-datatable > thead > tr > th:last-child {
+        table.cr-table > thead > tr > th:last-child {
             z-index: 3;
             background: var(--cr-surface);
         }
 
-        #basic-datatable > tbody > tr > td:last-child {
+        table.cr-table > tbody > tr > td:last-child {
             background: var(--cr-card);
         }
 
-        #basic-datatable > tbody > tr:hover > td:last-child {
+        table.cr-table > tbody > tr:hover > td:last-child {
             background: var(--cr-hover);
         }
 
-        #basic-datatable > thead > tr > th:last-child::before,
-        #basic-datatable > tbody > tr > td:last-child::before {
+        table.cr-table > thead > tr > th:last-child::before,
+        table.cr-table > tbody > tr > td:last-child::before {
             content: "";
             position: absolute;
             top: 0;
@@ -562,7 +633,7 @@
             }
 
 
-    #basic-datatable.cr-animate > tbody > tr {
+    table.cr-table.cr-animate > tbody > tr {
         animation: cr-rise .35s ease-out backwards;
         animation-delay: calc(var(--n, 0) * 35ms);
     }
@@ -575,12 +646,12 @@
     }
 
     @@media (prefers-reduced-motion: reduce) {
-        #basic-datatable.cr-animate > tbody > tr {
-            animation: none;
-        }
-
         .cr-kpi, .cr-view-btn {
             transition: none;
+        }
+
+        table.cr-table.cr-animate > tbody > tr {
+            animation: none;
         }
     }
 
@@ -598,15 +669,15 @@
     }
 
 
-    #basic-datatable > tbody > tr.is-mine > td:first-child {
+    table.cr-table > tbody > tr.is-mine > td:first-child {
         box-shadow: inset 4px 0 0 var(--cr-accent);
     }
 
-    #basic-datatable > tbody > tr.is-mine > td {
+    table.cr-table > tbody > tr.is-mine > td {
         background: rgba(59,91,219,.05);
     }
 
-    #basic-datatable > tbody > tr.is-mine:hover > td {
+    table.cr-table > tbody > tr.is-mine:hover > td {
         background: rgba(59,91,219,.1);
     }
 
@@ -625,13 +696,130 @@
     }
 </style>
 
+@{
+    // Renders one <table> body (thead/tbody rows) — shared by both tabs so markup never drifts apart.
+    void RenderCrRows(List<ChangeRequest> rows)
+    {
+        foreach (var cr in rows)
+        {
+            var isDraft = cr.CRNumber != null &&
+            cr.CRNumber.StartsWith("Waiting", StringComparison.OrdinalIgnoreCase);
+            var displayCrNumber = isDraft ? "WAITING" : cr.CRNumber;
+            var badge = StatusBadge(cr.Status);
+            var stage = StageOf(cr.Status);
+            var group = GroupOf(cr.Status, cr.Priority);
+            var segTone = (badge.Tone == "warn" || badge.Tone == "bad") ? badge.Tone : "info";
+            var prio = PriorityInfo(cr.Priority);
+            var myPendingStep = pendingStepByCrId.TryGetValue(cr.CRID, out var stepName) ? stepName : null;
+            var isSecurityDraft = string.Equals(cr.Status, "SecurityDraft", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(myPendingStep, "Security", StringComparison.OrdinalIgnoreCase);
+            var isAssessmentDraft = string.Equals(cr.Status, "AssessmentDraft", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(myPendingStep, "Developer Documentation", StringComparison.OrdinalIgnoreCase);
+            var isEmergency = prio.Rank == 4;
+            var waitingOnMe = pendingApprovalCrIds.Contains(cr.CRID);
+
+            var crSeq = CrSeq(cr.CRNumber);
+
+            <tr class="cr-row @((isSecurityDraft || isAssessmentDraft) ? "" : "is-clickable") @(isEmergency ? "is-emergency" : "") @(waitingOnMe ? "is-mine" : "")" data-group="@group">
+                <td title="@cr.CRNumber">
+                    <span class="cr-num @(isDraft ? "is-waiting" : "")">@displayCrNumber</span>
+                    @if (waitingOnMe)
+                    {
+                        <span class="cr-mine-ico" title="Waiting on your approval"><i class="ri-user-star-fill"></i></span>
+                    }
+                </td>
+                <td>
+                    <div class="cr-title" title="@cr.ChangeTitle">@cr.ChangeTitle</div>
+                    @if (!string.IsNullOrWhiteSpace(cr.ChangeType))
+                    {
+                        <div class="cr-sub">@cr.ChangeType</div>
+                    }
+                </td>
+                <td>
+                    <div>@(string.IsNullOrEmpty(cr.Division) ? "—" : cr.Division)</div>
+                    @if (!string.IsNullOrWhiteSpace(cr.Module))
+                    {
+                        <div class="cr-sub">@cr.Module</div>
+                    }
+                </td>
+                <td data-order="@prio.Rank">
+                    @if (string.IsNullOrWhiteSpace(cr.Priority))
+                    {
+                        <span class="text-muted">—</span>
+                    }
+                    else
+                    {
+                        <span class="cr-pill tone-@prio.Tone"><span class="cr-pill-dot"></span>@cr.Priority</span>
+                    }
+                </td>
+                <td data-order="@stage">
+                    <span class="cr-pill tone-@badge.Tone"><span class="cr-pill-dot"></span>@badge.Label</span>
+                    <div class="cr-seg tone-@segTone" title="Stage @stage of 11" aria-hidden="true">
+                        @for (var si = 0; si < 11; si++)
+                        {
+                            var segClass = group == "done" || si < stage - 1 ? "on" : si == stage - 1 ? "cur" : "";
+                            <i class="@segClass"></i>
+                        }
+                    </div>
+                </td>
+                <td data-order="@cr.RequestedDate.ToString("yyyyMMddHHmmss")">
+                    <div>@cr.RequestedDate.ToString("yyyy/MM/dd")</div>
+                    <div class="cr-sub">@Ago(cr.RequestedDate)</div>
+                </td>
+                <td class="d-none">@(waitingOnMe ? 0 : 1)</td>
+                <td class="d-none">@crSeq</td>
+                <td>
+                    @if (isSecurityDraft)
+                    {
+                        <a href="@Url.Action("AssesmentSecurity", "CRManagement", new { id = cr.CRID })"
+                           class="cr-view-btn"
+                           title="Edit">
+                            <i class="ri-edit-line"></i>Edit
+                        </a>
+                    }
+                    else if (isAssessmentDraft)
+                    {
+                        <a href="@Url.Action("Assessment", "CRManagement", new { id = cr.CRID })"
+                           class="cr-view-btn"
+                           title="Edit">
+                            <i class="ri-edit-line"></i>Edit
+                        </a>
+                    }
+                    else
+                    {
+                        <button type="button"
+                                class="cr-view-btn btn-view @(waitingOnMe ? "is-mine-btn" : "")"
+                                data-bs-toggle="modal"
+                                data-bs-target="#crDetailsModal"
+                                data-bs-crid="@cr.CRID"
+                                title="@(waitingOnMe ? "Review & Approve" : "View")">
+                            @if (waitingOnMe)
+                            {
+                                <i class="ri-shield-check-line"></i>
+
+                                <text>Action</text>
+                            }
+                            else
+                            {
+                                <i class="ri-eye-line"></i>
+
+                                <text>View</text>
+                            }
+                        </button>
+                    }
+                </td>
+            </tr>
+        }
+    }
+}
+
 <div class="row cr-page">
     <div class="col-12">
 
         <div class="cr-head">
             <div>
                 <h4 class="cr-head-title">CR/s Assigned To Me</h4>
-                <p class="cr-head-sub">Pick a card to filter the list, or click any row to open its details.</p>
+                <p class="cr-head-sub">Pick a card to filter the list, or click any row to open its details. Newest requests are shown first.</p>
             </div>
             <span class="cr-filter-chip" id="crFilterChip">
                 <span id="crFilterLabel"></span>
@@ -662,137 +850,74 @@
             </button>
         </div>
 
-        <div class="cr-table-wrap">
-            <div class="table-responsive">
-                <table id="basic-datatable" class="table nowrap w-100">
-                    <thead>
-                        <tr>
-                            <th>CR number</th>
-                            <th>Request</th>
-                            <th>Division and module</th>
-                            <th>Priority</th>
-                            <th>Status</th>
-                            <th>Requested</th>
-                            <th class="d-none">Pending</th>
-                            <th class="d-none">CRSeq</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var cr in crs)
-                        {
-                            var isDraft = cr.CRNumber != null &&
-                            cr.CRNumber.StartsWith("Waiting", StringComparison.OrdinalIgnoreCase);
-                            var displayCrNumber = isDraft ? "WAITING" : cr.CRNumber;
-                            var badge = StatusBadge(cr.Status);
-                            var stage = StageOf(cr.Status);
-                            var group = GroupOf(cr.Status, cr.Priority);
-                            var segTone = (badge.Tone == "warn" || badge.Tone == "bad") ? badge.Tone : "info";
-                            var prio = PriorityInfo(cr.Priority);
-                            var myPendingStep = pendingStepByCrId.TryGetValue(cr.CRID, out var stepName) ? stepName : null;
-                            var isSecurityDraft = string.Equals(cr.Status, "SecurityDraft", StringComparison.OrdinalIgnoreCase)
-                            && string.Equals(myPendingStep, "Security", StringComparison.OrdinalIgnoreCase);
-                            var isAssessmentDraft = string.Equals(cr.Status, "AssessmentDraft", StringComparison.OrdinalIgnoreCase)
-                            && string.Equals(myPendingStep, "Developer Documentation", StringComparison.OrdinalIgnoreCase);
-                            var isEmergency = prio.Rank == 4;
-                            var waitingOnMe = pendingApprovalCrIds.Contains(cr.CRID);
+        <!-- ===== Tabs ===== -->
+        <div class="cr-tabs" role="tablist">
+            <button type="button" class="cr-tab-btn is-active" data-tab="pending-action" role="tab" aria-selected="true">
+                <i class="ri-shield-check-line"></i> Pending My Action
+                <span class="cr-tab-count">@pendingActionCount</span>
+            </button>
+            <button type="button" class="cr-tab-btn" data-tab="all-requests" role="tab" aria-selected="false">
+                <i class="ri-stack-line"></i> All Requests
+                <span class="cr-tab-count">@totalCount</span>
+            </button>
+        </div>
 
-                            var crSeq = CrSeq(cr.CRNumber);
-
-                            <tr class="cr-row @((isSecurityDraft || isAssessmentDraft) ? "" : "is-clickable") @(isEmergency ? "is-emergency" : "") @(waitingOnMe ? "is-mine" : "")" data-group="@group">
-                                <td title="@cr.CRNumber">
-                                    <span class="cr-num @(isDraft ? "is-waiting" : "")">@displayCrNumber</span>
-                                    @if (waitingOnMe)
-                                    {
-                                        <span class="cr-mine-ico" title="Waiting on your approval"><i class="ri-user-star-fill"></i></span>
-                                    }
-                                </td>
-                                <td>
-                                    <div class="cr-title" title="@cr.ChangeTitle">@cr.ChangeTitle</div>
-                                    @if (!string.IsNullOrWhiteSpace(cr.ChangeType))
-                                    {
-                                        <div class="cr-sub">@cr.ChangeType</div>
-                                    }
-                                </td>
-                                <td>
-                                    <div>@(string.IsNullOrEmpty(cr.Division) ? "—" : cr.Division)</div>
-                                    @if (!string.IsNullOrWhiteSpace(cr.Module))
-                                    {
-                                        <div class="cr-sub">@cr.Module</div>
-                                    }
-                                </td>
-                                <td data-order="@prio.Rank">
-                                    @if (string.IsNullOrWhiteSpace(cr.Priority))
-                                    {
-                                        <span class="text-muted">—</span>
-                                    }
-                                    else
-                                    {
-                                        <span class="cr-pill tone-@prio.Tone"><span class="cr-pill-dot"></span>@cr.Priority</span>
-                                    }
-                                </td>
-                                <td data-order="@stage">
-                                    <span class="cr-pill tone-@badge.Tone"><span class="cr-pill-dot"></span>@badge.Label</span>
-                                    <div class="cr-seg tone-@segTone" title="Stage @stage of 11" aria-hidden="true">
-                                        @for (var si = 0; si < 11; si++)
-                                        {
-                                            var segClass = group == "done" || si < stage - 1 ? "on" : si == stage - 1 ? "cur" : "";
-                                            <i class="@segClass"></i>
-                                        }
-                                    </div>
-                                </td>
-                                <td data-order="@cr.RequestedDate.ToString("yyyyMMdd")">
-                                    <div>@cr.RequestedDate.ToString("yyyy/MM/dd")</div>
-                                    <div class="cr-sub">@Ago(cr.RequestedDate)</div>
-                                </td>
-                                <td class="d-none">@(waitingOnMe ? 0 : 1)</td>
-                                <td class="d-none">@crSeq</td>
-                                <td>
-                                    @if (isSecurityDraft)
-                                    {
-                                        <a href="@Url.Action("AssesmentSecurity", "CRManagement", new { id = cr.CRID })"
-                                           class="cr-view-btn"
-                                           title="Edit">
-                                            <i class="ri-edit-line"></i>Edit
-                                        </a>
-                                    }
-                                    else if (isAssessmentDraft)
-                                    {
-                                        <a href="@Url.Action("Assessment", "CRManagement", new { id = cr.CRID })"
-                                           class="cr-view-btn"
-                                           title="Edit">
-                                            <i class="ri-edit-line"></i>Edit
-                                        </a>
-                                    }
-                                    else
-                                    {
-                                        <button type="button"
-                                                class="cr-view-btn btn-view @(waitingOnMe ? "is-mine-btn" : "")"
-                                                data-bs-toggle="modal"
-                                                data-bs-target="#crDetailsModal"
-                                                data-bs-crid="@cr.CRID"
-                                                title="@(waitingOnMe ? "Review & Approve" : "View")">
-                                            @if (waitingOnMe)
-                                            {
-                                                <i class="ri-shield-check-line"></i>
-
-                                                <text>Action</text>
-                                            }
-                                            else
-                                            {
-                                                <i class="ri-eye-line"></i>
-
-                                                <text>View</text>
-                                            }
-                                        </button>
-                                    }
-                                </td>
+        <!-- ===== Tab: Pending My Action ===== -->
+        <div class="cr-tab-pane is-active" id="tab-pending-action">
+            <div class="cr-table-wrap">
+                <div class="table-responsive">
+                    <table id="pending-action-datatable" class="table cr-table nowrap w-100">
+                        <thead>
+                            <tr>
+                                <th>CR number</th>
+                                <th>Request</th>
+                                <th>Division and module</th>
+                                <th>Priority</th>
+                                <th>Status</th>
+                                <th>Requested</th>
+                                <th class="d-none">Pending</th>
+                                <th class="d-none">CRSeq</th>
+                                <th>Actions</th>
                             </tr>
-                        }
-                    </tbody>
-                </table>
+                        </thead>
+                        <tbody>
+                            @{
+                                RenderCrRows(pendingActionCrs);
+                            }
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </div>
+
+        <!-- ===== Tab: All Requests ===== -->
+        <div class="cr-tab-pane" id="tab-all-requests">
+            <div class="cr-table-wrap">
+                <div class="table-responsive">
+                    <table id="basic-datatable" class="table cr-table nowrap w-100">
+                        <thead>
+                            <tr>
+                                <th>CR number</th>
+                                <th>Request</th>
+                                <th>Division and module</th>
+                                <th>Priority</th>
+                                <th>Status</th>
+                                <th>Requested</th>
+                                <th class="d-none">Pending</th>
+                                <th class="d-none">CRSeq</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @{
+                                RenderCrRows(crs);
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
     </div>
 </div>
 
@@ -837,66 +962,106 @@
     <script>
         $(document).ready(function () {
 
-            // ===== Summary-card filter (works together with the search box) =====
-            var activeGroup = 'all';
+            // Shared DataTable config for both tabs. All rows sort newest-first by
+            // default: RequestedDate desc (col 5, using the yyyyMMddHHmmss data-order
+            // value) then CR sequence desc (col 7) as a tiebreaker for same-day rows.
+            function buildDt(tableId, groupFilterEnabled) {
+                var activeGroup = 'all';
 
-            $.fn.dataTable.ext.search.push(function (settings, data, dataIndex) {
-                if (settings.nTable.id !== 'basic-datatable' || activeGroup === 'all') { return true; }
-                var row = settings.aoData[dataIndex].nTr;
-                return row && row.getAttribute('data-group') === activeGroup;
-            });
+                if (groupFilterEnabled) {
+                    $.fn.dataTable.ext.search.push(function (settings, data, dataIndex) {
+                        if (settings.nTable.id !== tableId || activeGroup === 'all') { return true; }
+                        var row = settings.aoData[dataIndex].nTr;
+                        return row && row.getAttribute('data-group') === activeGroup;
+                    });
+                }
 
-            var table = $('#basic-datatable').DataTable({
-                responsive: false,
-                autoWidth: false,
-                paging: true,
-                pageLength: 10,
-                lengthChange: true,
-                order: [[6, 'asc'], [7, 'desc'], [5, 'desc']],
-                columnDefs: [
-                    { orderable: false, targets: [2, 8] },
-                    { visible: false, targets: [6, 7] }
-                ],
-                dom: "<'cr-dt-top'lf>rt<'cr-dt-bottom'ip>",
-                language: {
-                    search: '',
-                    searchPlaceholder: 'Search by CR number, title, division...',
-                    lengthMenu: 'Show _MENU_',
-                    zeroRecords: 'No change requests match your filters.',
-                    emptyTable: 'No change requests are assigned to you.',
-                    info: 'Showing _START_ to _END_ of _TOTAL_',
-                    infoEmpty: 'No change requests',
-                    infoFiltered: '(filtered from _MAX_)'
+                var table = $('#' + tableId).DataTable({
+                    responsive: false,
+                    autoWidth: false,
+                    paging: true,
+                    pageLength: 10,
+                    lengthChange: true,
+                    order: [[5, 'desc'], [7, 'desc']],
+                    columnDefs: [
+                        { orderable: false, targets: [2, 8] },
+                        { visible: false, targets: [6, 7] }
+                    ],
+                    dom: "<'cr-dt-top'lf>rt<'cr-dt-bottom'ip>",
+                    language: {
+                        search: '',
+                        searchPlaceholder: 'Search by CR number, title, division...',
+                        lengthMenu: 'Show _MENU_',
+                        zeroRecords: 'No change requests match your filters.',
+                        emptyTable: 'No change requests to show.',
+                        info: 'Showing _START_ to _END_ of _TOTAL_',
+                        infoEmpty: 'No change requests',
+                        infoFiltered: '(filtered from _MAX_)'
+                    }
+                });
+
+                // Staggered first-load entrance, removed once it has played
+                var $tbl = $('#' + tableId);
+                table.rows({ page: 'current' }).nodes().each(function (node, i) {
+                    node.style.setProperty('--n', i);
+                });
+                $tbl.addClass('cr-animate');
+                setTimeout(function () { $tbl.removeClass('cr-animate'); }, 900);
+
+                return {
+                    table: table,
+                    setGroup: function (group, label) {
+                        activeGroup = group || 'all';
+                        table.draw();
+                    },
+                    getGroup: function () { return activeGroup; }
+                };
+            }
+
+            var allTable = buildDt('basic-datatable', true);
+            var pendingActionTable = buildDt('pending-action-datatable', false);
+
+            // ===== Tabs =====
+            $('.cr-tab-btn').on('click', function () {
+                var tab = $(this).data('tab');
+
+                $('.cr-tab-btn').removeClass('is-active').attr('aria-selected', 'false');
+                $(this).addClass('is-active').attr('aria-selected', 'true');
+
+                $('.cr-tab-pane').removeClass('is-active');
+                $('#tab-' + tab).addClass('is-active');
+
+                // DataTables mis-measures column widths for tables rendered while hidden;
+                // nudge it to recalculate now that the pane is visible.
+                if (tab === 'all-requests') {
+                    allTable.table.columns.adjust();
+                } else {
+                    pendingActionTable.table.columns.adjust();
                 }
             });
 
-            // Staggered first-load entrance, removed once it has played
-            var $tbl = $('#basic-datatable');
-            table.rows({ page: 'current' }).nodes().each(function (node, i) {
-                node.style.setProperty('--n', i);
-            });
-            $tbl.addClass('cr-animate');
-            setTimeout(function () { $tbl.removeClass('cr-animate'); }, 900);
-
-            // Summary cards: click to filter, click again (or "All") to clear
+            // ===== Summary cards: filter the "All Requests" tab and switch to it =====
             function setGroup(group, label) {
-                activeGroup = group || 'all';
                 $('.cr-kpi').removeClass('is-active')
-                    .filter('[data-group="' + activeGroup + '"]').addClass('is-active');
+                    .filter('[data-group="' + group + '"]').addClass('is-active');
 
-                if (activeGroup === 'all') {
+                if (group === 'all') {
                     $('#crFilterChip').removeClass('is-visible');
                 } else {
                     $('#crFilterLabel').text('Showing: ' + label);
                     $('#crFilterChip').addClass('is-visible');
                 }
-                table.draw();
+
+                allTable.setGroup(group, label);
+
+                // Jump to the All Requests tab so the filtered rows are visible
+                $('.cr-tab-btn[data-tab="all-requests"]').trigger('click');
             }
 
             $('.cr-kpi').on('click', function () {
                 var group = $(this).data('group');
                 var label = $(this).data('label');
-                if (group === activeGroup && group !== 'all') {
+                if (group === allTable.getGroup() && group !== 'all') {
                     setGroup('all');
                 } else {
                     setGroup(group, label);
@@ -926,7 +1091,7 @@
             }
 
             // Whole row opens the details modal (ignore clicks on links and buttons themselves)
-            $('#basic-datatable tbody').on('click', 'tr.cr-row.is-clickable', function (e) {
+            $('.cr-table tbody').on('click', 'tr.cr-row.is-clickable', function (e) {
                 if ($(e.target).closest('a, button').length) { return; }
                 var btn = this.querySelector('.btn-view');
                 if (btn) { btn.click(); }
@@ -1041,7 +1206,7 @@
 
         });
 
-        $('#basic-datatable').on('click', '.btn-submit-cr', function () {
+        $(document).on('click', '.btn-submit-cr', function () {
             var crid = $(this).data('id');
 
             Swal.fire({
@@ -1080,7 +1245,7 @@
             });
         });
 
-        $('#basic-datatable').on('click', '.btn-delete-cr', function () {
+        $(document).on('click', '.btn-delete-cr', function () {
             var crid = $(this).data('id');
 
             Swal.fire({
