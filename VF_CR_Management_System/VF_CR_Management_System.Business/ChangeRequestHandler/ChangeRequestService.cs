@@ -11,6 +11,7 @@ using System.Net.NetworkInformation;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Transactions;
 using VF_CR_Management_System.Business.ConnectionHandler;
@@ -21,6 +22,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 {
     public class ChangeRequestService : IChangeRequestService
     {
+        private static string ToJson(object obj) => obj == null ? null : JsonSerializer.Serialize(obj);
         private readonly _ConnectionService _connectionService;
         private readonly string _attachmentRootFolder;
 
@@ -118,6 +120,14 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             if (newCrId <= 0)
                 return 0;
+
+            WriteAuditLog(
+                username: empId,
+                action: "Create",
+                tableName: "ChangeRequest",
+                recordId: newCrId,
+                oldValue: null,
+                newValue: ToJson(new { ChangeTitle = changeTitle, StatusID = statusId, DivisionID = divisionId, ModuleID = moduleId }));
 
             if (hasApprover)
             {
@@ -516,6 +526,14 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             if (crRowsAffected <= 0)
                 return false;
 
+            WriteAuditLog(
+                username: empId,
+                action: "Update",
+                tableName: "ChangeRequest",
+                recordId: crId,
+                oldValue: null,
+                newValue: ToJson(new { ChangeTitle = changeTitle, Summary = summary, StatusID = draftStatusId, DivisionID = divisionId, ModuleID = moduleId }));
+
             if (hasApprover)
             {
                 const string getStepIdSql = @"
@@ -616,6 +634,14 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             if (testerId <= 0)
                 throw new ArgumentException("Please select a valid QA user to assign.");
 
+            // Snapshot the status before changing it
+            const string getOldStatusSql = @"
+                SELECT s.StatusName
+                FROM [CRManagementDB].[dbo].[ChangeRequest] cr
+                LEFT JOIN [CRManagementDB].[dbo].[CRStatus] s ON s.StatusID = cr.StatusID
+                WHERE cr.CRID = @CRID";
+            var oldStatus = _connectionService.ExecuteScalar(getOldStatusSql, new { CRID = crId })?.ToString();
+
             const string updateApprovalSql = @"
                 UPDATE Approval
                 SET IsApproved = 1,
@@ -660,6 +686,17 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             if (statusRowsAffected <= 0)
                 return false;
+
+            // --- Audit: status transition ---
+            WriteAuditLog(
+                username: approvedByEmpId,
+                action: "Approve",
+                tableName: "ChangeRequest",
+                recordId: crId,
+                oldValue: ToJson(new { Status = oldStatus }),
+                newValue: ToJson(new { Status = "Approved", ApproverID = approverId, TesterID = testerId }));
+
+            // ... rest of the method (workflow step inserts) stays unchanged
 
             // Fetch the WorkflowID for "Development CR Workflow"
             const string getWorkflowIdSql = @"
@@ -736,21 +773,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
         }
         public async Task<IEnumerable<ChangeRequest>> GetAllChangeRequestsDraftsAsync(string empNo)
         {
-            //// 1. Fetch Rejected StatusID dynamically from CRStatus
-            //const string getRejectedStatusSql = @"
-            //    SELECT TOP 1 StatusID 
-            //    FROM [CRManagementDB].[dbo].[CRStatus] 
-            //    WHERE StatusName LIKE '%Reject%' AND Active = 1";
-
-            //var rejectedStatusObj = _connectionService.ExecuteScalar(getRejectedStatusSql);
-
-            //if (rejectedStatusObj == null || rejectedStatusObj == DBNull.Value)
-            //{
-            //    throw new InvalidOperationException("Status 'Rejected' was not found or is inactive in CRStatus table.");
-            //}
-
-            //int rejectedStatusId = Convert.ToInt32(rejectedStatusObj);
-
             const string sql = @"
                 SELECT
                     cr.CRID,
@@ -1495,357 +1517,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             return changeRequests;
         }
-        //public async Task<IEnumerable<ChangeRequest>> GetAllChangeRequestsTestingQueueAsync(string empNo)
-        //{
-        //    // 1. Fetch Assessment StepID dynamically from WorkflowStep
-        //    const string getAssessmentStepSql = @"
-        //        SELECT TOP 1 StepID 
-        //        FROM [CRManagementDB].[dbo].[WorkflowStep] 
-        //        WHERE StepName LIKE '%Testing%' AND Active = 1
-        //        ORDER BY StepOrder ASC";
-
-        //    var stepIdObj = _connectionService.ExecuteScalar(getAssessmentStepSql);
-
-        //    if (stepIdObj == null || stepIdObj == DBNull.Value)
-        //    {
-        //        throw new InvalidOperationException("Workflow step for 'Security' was not found or is inactive.");
-        //    }
-
-        //    int assessmentStepId = Convert.ToInt32(stepIdObj);
-
-        //    const string getStatusIdsSql = @"
-        //        SELECT StatusID 
-        //        FROM [CRManagementDB].[dbo].[CRStatus] 
-        //        WHERE StatusName != 'Draft'
-        //          AND StatusName != 'Submitted'
-        //          AND StatusName != 'Approved'
-        //          AND StatusName != 'Assessment'
-        //          AND StatusName != 'Security'
-        //          AND Active = 1";
-
-        //    var statusTable = _connectionService.ReturnWithPara(getStatusIdsSql, null);
-        //    var statusIds = statusTable.AsEnumerable()
-        //        .Select(r => r.Field<int>("StatusID"))
-        //        .ToList();
-
-        //    if (!statusIds.Any())
-        //    {
-        //        return Enumerable.Empty<ChangeRequest>();
-        //    }
-
-        //    // 3. Query Change Requests joined with Approval
-        //    const string sql = @"
-        //        SELECT
-        //            cr.CRID,
-        //            cr.CRNumber,
-        //            cr.ChangeTitle,
-        //            cr.Summary,
-        //            cr.ProposalNumber,
-        //            ct.ChangeTypeName AS ChangeType,
-        //            p.PriorityName AS Priority,
-        //            cr.DivisionID,
-        //            d.DivisionName AS Division,
-        //            cr.ModuleID,
-        //            cr.ActivitiesTasks,
-        //            cr.FixedAssets,
-        //            cr.RiskAssessment,
-        //            m.ModuleName AS Module,
-        //            s.StatusName AS Status,
-        //            cr.RequesterUserName AS RequestedBy,
-        //            App.AssignedTo AS ApproverUserName,
-        //            cr.RequestedDate,
-        //            v.VendorName AS Vendor,
-        //            ci.ImpactName AS ChangeImpact
-        //        FROM [dbo].[Approval] AS App
-        //        INNER JOIN [CRManagementDB].[dbo].[ChangeRequest] AS cr ON App.CRID = cr.CRID
-        //        LEFT JOIN [CRManagementDB].[dbo].[ChangeType] AS ct ON ct.ChangeTypeID = cr.ChangeTypeID
-        //        LEFT JOIN [CRManagementDB].[dbo].[Priority] AS p ON p.PriorityID = cr.PriorityID
-        //        LEFT JOIN [CRManagementDB].[dbo].[Division] AS d ON d.DivisionID = cr.DivisionID
-        //        LEFT JOIN [CRManagementDB].[dbo].[Module] AS m ON m.ModuleID = cr.ModuleID
-        //        LEFT JOIN [CRManagementDB].[dbo].[CRStatus] AS s ON s.StatusID = cr.StatusID
-        //        LEFT JOIN [CRManagementDB].[dbo].[Vendor] AS v ON v.VendorID = cr.VendorID 
-        //        LEFT JOIN [CRManagementDB].[dbo].[ChangeImpact] AS ci ON ci.ImpactID = cr.ImpactID
-        //        WHERE cr.Active = 1
-        //            AND App.Active = 1
-        //            AND App.StepID = @StepID
-        //            AND App.AssignedTo = @EmpNo
-        //            AND cr.StatusID IN @StatusIDs
-        //        ORDER BY
-        //            cr.CRID DESC;";
-
-        //    var changeRequests = _connectionService.Query<ChangeRequest>(
-        //        sql,
-        //        new
-        //        {
-        //            EmpNo = empNo,
-        //            StepID = assessmentStepId,
-        //            StatusIDs = statusIds
-        //        }).ToList();
-
-        //    if (!changeRequests.Any())
-        //        return changeRequests;
-
-        //    // 4. Resolve Full Names for Requesters and Approvers
-        //    var userNames = changeRequests
-        //        .SelectMany(cr => new[] { cr.RequestedBy, cr.ApproverUserName })
-        //        .Where(u => !string.IsNullOrWhiteSpace(u))
-        //        .Distinct()
-        //        .ToList();
-
-        //    if (userNames.Any())
-        //    {
-        //        const string usersQuery = @"
-        //            SELECT UserName, FirstName, LastName
-        //            FROM Users
-        //            WHERE UserName IN @UserNames";
-
-        //        var userParams = new DynamicParameters();
-        //        userParams.Add("@UserNames", userNames);
-
-        //        var usersTable = _connectionService.ReturnWithPara2(usersQuery, userParams);
-
-        //        var nameLookup = usersTable.AsEnumerable()
-        //            .ToDictionary(
-        //                r => r.Field<string>("UserName"),
-        //                r =>
-        //                {
-        //                    var uName = r.Field<string>("UserName");
-        //                    var fullName = $"{r.Field<string?>("FirstName")} {r.Field<string?>("LastName")}".Trim();
-        //                    return string.IsNullOrWhiteSpace(fullName) ? uName : $"{uName} - {fullName}";
-        //                },
-        //                StringComparer.OrdinalIgnoreCase);
-
-        //        foreach (var cr in changeRequests)
-        //        {
-        //            if (!string.IsNullOrWhiteSpace(cr.RequestedBy) &&
-        //                nameLookup.TryGetValue(cr.RequestedBy, out var requesterFormattedName))
-        //            {
-        //                cr.RequestedBy = requesterFormattedName;
-        //            }
-
-        //            if (!string.IsNullOrWhiteSpace(cr.ApproverUserName) &&
-        //                nameLookup.TryGetValue(cr.ApproverUserName, out var approverFormattedName))
-        //            {
-        //                cr.ApproverUserName = approverFormattedName;
-        //            }
-        //        }
-        //    }
-
-        //    // 5. Fetch attachments for all CRs in a single round-trip
-        //    var crIds = changeRequests.Select(cr => cr.CRID).Distinct().ToList();
-
-        //    const string attachmentsQuery = @"
-        //        SELECT AttachmentID, CRID, FileName, FilePath, UploadedBy, UploadedDate, Active
-        //        FROM [CRManagementDB].[dbo].[Attachment]
-        //        WHERE CRID IN @CRIDs AND Active = 1
-        //        ORDER BY UploadedDate DESC";
-
-        //    var attachmentParams = new DynamicParameters();
-        //    attachmentParams.Add("@CRIDs", crIds);
-
-        //    var attachmentsTable = _connectionService.ReturnWithPara(attachmentsQuery, attachmentParams);
-
-        //    var attachmentsByCrId = attachmentsTable.AsEnumerable()
-        //        .GroupBy(r => r.Field<int>("CRID"))
-        //        .ToDictionary(
-        //            g => g.Key,
-        //            g => g.Select(r => new Attachment
-        //            {
-        //                AttachmentID = r.Field<int>("AttachmentID"),
-        //                CRID = r.Field<int>("CRID"),
-        //                FileName = r.Field<string>("FileName"),
-        //                FilePath = r.Field<string>("FilePath"),
-        //                UploadedBy = r.Field<string>("UploadedBy"),
-        //                UploadedDate = r.Field<DateTime>("UploadedDate"),
-        //                Active = r.Field<bool>("Active")
-        //            }).ToList()
-        //        );
-
-        //    foreach (var cr in changeRequests)
-        //    {
-        //        cr.Attachments = attachmentsByCrId.TryGetValue(cr.CRID, out var files)
-        //            ? files
-        //            : new List<Attachment>();
-        //    }
-
-        //    return changeRequests;
-        //}
-
-
-        //public async Task<IEnumerable<ChangeRequest>> GetAllChangeRequestsTestingApprovalsAsync(string empNo)
-        //{
-        //    const string getDeptHeadStepSql = @"
-        //        SELECT TOP 1 StepID 
-        //        FROM [CRManagementDB].[dbo].[WorkflowStep] 
-        //        WHERE StepName = 'Division Head Approval' AND Active = 1
-        //        ORDER BY StepOrder ASC";
-
-        //    var stepIdObj = _connectionService.ExecuteScalar(getDeptHeadStepSql);
-
-        //    if (stepIdObj == null || stepIdObj == DBNull.Value)
-        //    {
-        //        throw new InvalidOperationException("Workflow step 'Division Head Approval' was not found or is inactive.");
-        //    }
-
-        //    int deptHeadStepId = Convert.ToInt32(stepIdObj);
-
-        //    // Get all StatusIDs NOT in the excluded set (Draft, Submitted, Approved, Assessment)
-        //    const string getTestingStatusIdsSql = @"
-        //        SELECT StatusID 
-        //        FROM [CRManagementDB].[dbo].[CRStatus] 
-        //        WHERE StatusName != 'Draft'
-        //          AND StatusName != 'Submitted'
-        //          AND StatusName != 'Approved'
-        //          AND StatusName != 'Assessment'
-        //          AND StatusName != 'Security'
-        //          AND Active = 1";
-
-        //    var statusTable = _connectionService.ReturnWithPara(getTestingStatusIdsSql, null);
-        //    var statusIds = statusTable.AsEnumerable()
-        //        .Select(r => r.Field<int>("StatusID"))
-        //        .ToList();
-
-        //    if (!statusIds.Any())
-        //    {
-        //        return Enumerable.Empty<ChangeRequest>();
-        //    }
-
-        //    const string sql = @"
-        //        SELECT
-        //            cr.CRID,
-        //            cr.CRNumber,
-        //            cr.ChangeTitle,
-        //            cr.Summary,
-        //            cr.ProposalNumber,
-        //            ct.ChangeTypeName AS ChangeType,
-        //            p.PriorityName AS Priority,
-        //            cr.DivisionID,
-        //            d.DivisionName AS Division,
-        //            cr.ModuleID,
-        //            cr.ActivitiesTasks,
-        //            cr.FixedAssets,
-        //            cr.RiskAssessment,
-        //            m.ModuleName AS Module,
-        //            s.StatusName AS Status,
-        //            cr.RequesterUserName AS RequestedBy,
-        //            App.AssignedTo AS ApproverUserName,
-        //            cr.RequestedDate,
-        //            v.VendorName AS Vendor,
-        //            ci.ImpactName AS ChangeImpact
-        //        FROM [dbo].[Approval] AS App
-        //        INNER JOIN [CRManagementDB].[dbo].[ChangeRequest] AS cr ON App.CRID = cr.CRID
-        //        LEFT JOIN [CRManagementDB].[dbo].[ChangeType] AS ct ON ct.ChangeTypeID = cr.ChangeTypeID
-        //        LEFT JOIN [CRManagementDB].[dbo].[Priority] AS p ON p.PriorityID = cr.PriorityID
-        //        LEFT JOIN [CRManagementDB].[dbo].[Division] AS d ON d.DivisionID = cr.DivisionID
-        //        LEFT JOIN [CRManagementDB].[dbo].[Module] AS m ON m.ModuleID = cr.ModuleID
-        //        LEFT JOIN [CRManagementDB].[dbo].[CRStatus] AS s ON s.StatusID = cr.StatusID
-        //        LEFT JOIN [CRManagementDB].[dbo].[Vendor] AS v ON v.VendorID = cr.VendorID 
-        //        LEFT JOIN [CRManagementDB].[dbo].[ChangeImpact] AS ci ON ci.ImpactID = cr.ImpactID
-        //        WHERE cr.Active = 1
-        //            AND App.Active = 1
-        //            AND App.IsApproved = 1
-        //            AND App.StepID = @StepID
-        //            AND App.AssignedTo = @EmpNo
-        //            AND cr.StatusID IN @StatusIDs
-        //        ORDER BY
-        //            cr.CRID DESC;";
-
-        //    var changeRequests = _connectionService.Query<ChangeRequest>(
-        //        sql,
-        //        new
-        //        {
-        //            EmpNo = empNo,
-        //            StepID = deptHeadStepId,
-        //            StatusIDs = statusIds
-        //        }).ToList();
-
-        //    if (!changeRequests.Any())
-        //        return changeRequests;
-
-        //    // 4. Resolve Full Names for Requesters and Approvers
-        //    var userNames = changeRequests
-        //        .SelectMany(cr => new[] { cr.RequestedBy, cr.ApproverUserName })
-        //        .Where(u => !string.IsNullOrWhiteSpace(u))
-        //        .Distinct()
-        //        .ToList();
-
-        //    if (userNames.Any())
-        //    {
-        //        const string usersQuery = @"
-        //            SELECT UserName, FirstName, LastName
-        //            FROM Users
-        //            WHERE UserName IN @UserNames";
-
-        //        var userParams = new DynamicParameters();
-        //        userParams.Add("@UserNames", userNames);
-
-        //        var usersTable = _connectionService.ReturnWithPara2(usersQuery, userParams);
-
-        //        var nameLookup = usersTable.AsEnumerable()
-        //            .ToDictionary(
-        //                r => r.Field<string>("UserName"),
-        //                r =>
-        //                {
-        //                    var uName = r.Field<string>("UserName");
-        //                    var fullName = $"{r.Field<string?>("FirstName")} {r.Field<string?>("LastName")}".Trim();
-        //                    return string.IsNullOrWhiteSpace(fullName) ? uName : $"{uName} - {fullName}";
-        //                },
-        //                StringComparer.OrdinalIgnoreCase);
-
-        //        foreach (var cr in changeRequests)
-        //        {
-        //            if (!string.IsNullOrWhiteSpace(cr.RequestedBy) &&
-        //                nameLookup.TryGetValue(cr.RequestedBy, out var requesterFormattedName))
-        //            {
-        //                cr.RequestedBy = requesterFormattedName;
-        //            }
-
-        //            if (!string.IsNullOrWhiteSpace(cr.ApproverUserName) &&
-        //                nameLookup.TryGetValue(cr.ApproverUserName, out var approverFormattedName))
-        //            {
-        //                cr.ApproverUserName = approverFormattedName;
-        //            }
-        //        }
-        //    }
-
-        //    var crIds = changeRequests.Select(cr => cr.CRID).Distinct().ToList();
-
-        //    const string attachmentsQuery = @"
-        //        SELECT AttachmentID, CRID, FileName, FilePath, UploadedBy, UploadedDate, Active
-        //        FROM [CRManagementDB].[dbo].[Attachment]
-        //        WHERE CRID IN @CRIDs AND Active = 1
-        //        ORDER BY UploadedDate DESC";
-
-        //    var attachmentParams = new DynamicParameters();
-        //    attachmentParams.Add("@CRIDs", crIds);
-
-        //    var attachmentsTable = _connectionService.ReturnWithPara(attachmentsQuery, attachmentParams);
-
-        //    var attachmentsByCrId = attachmentsTable.AsEnumerable()
-        //        .GroupBy(r => r.Field<int>("CRID"))
-        //        .ToDictionary(
-        //            g => g.Key,
-        //            g => g.Select(r => new Attachment
-        //            {
-        //                AttachmentID = r.Field<int>("AttachmentID"),
-        //                CRID = r.Field<int>("CRID"),
-        //                FileName = r.Field<string>("FileName"),
-        //                FilePath = r.Field<string>("FilePath"),
-        //                UploadedBy = r.Field<string>("UploadedBy"),
-        //                UploadedDate = r.Field<DateTime>("UploadedDate"),
-        //                Active = r.Field<bool>("Active")
-        //            }).ToList()
-        //        );
-
-        //    foreach (var cr in changeRequests)
-        //    {
-        //        cr.Attachments = attachmentsByCrId.TryGetValue(cr.CRID, out var files)
-        //            ? files
-        //            : new List<Attachment>();
-        //    }
-
-        //    return changeRequests;
-        //}
 
         public async Task<IEnumerable<ChangeRequest>> GetAllChangeRequestsFinalApprovalsAsync(string empNo)
         {
@@ -2074,6 +1745,17 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     updateStatusSql,
                     statusParameters);
 
+            if (statusRowsAffected > 0)
+            {
+                WriteAuditLog(
+                    username: rejectedByEmpId,
+                    action: "Reject",
+                    tableName: "ChangeRequest",
+                    recordId: crId,
+                    oldValue: null,
+                    newValue: ToJson(new { Status = "Rejected", Reason = rejectReason }));
+            }
+
             return statusRowsAffected > 0;
         }
 
@@ -2104,6 +1786,16 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 try
                 {
                     int rowsAffected = _connectionService.ExecuteWithPara(updateSql, parameters);
+                    if (rowsAffected > 0)
+                    {
+                        WriteAuditLog(
+                            username: submittedByEmpId,
+                            action: "Submit",
+                            tableName: "ChangeRequest",
+                            recordId: crId,
+                            oldValue: ToJson(new { Status = "Draft" }),
+                            newValue: ToJson(new { Status = "Submitted", CRNumber = newCrNumber }));
+                    }
                     return rowsAffected > 0;
                 }
                 catch (Exception ex) when (attempt < maxAttempts && IsDuplicateCrNumberError(ex))
@@ -2136,6 +1828,17 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             _connectionService.ExecuteWithPara(deactivateApprovalsSql, parameters);
             int rowsAffected = _connectionService.ExecuteWithPara(deactivateCrSql, parameters);
+
+            if (rowsAffected > 0)
+            {
+                WriteAuditLog(
+                    username: requestedByEmpId,
+                    action: "Delete",
+                    tableName: "ChangeRequest",
+                    recordId: crId,
+                    oldValue: ToJson(new { Active = true }),
+                    newValue: ToJson(new { Active = false }));
+            }
 
             return rowsAffected > 0;
         }
@@ -2207,7 +1910,18 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             crParameters.Add("@TargetStatusName", targetStatusName);
             crParameters.Add("@CRID", crId);
 
-            _connectionService.ExecuteWithPara(updateCrSql, crParameters);
+            int assessmentRowsAffected = _connectionService.ExecuteWithPara(updateCrSql, crParameters);
+
+            if (assessmentRowsAffected > 0)
+            {
+                WriteAuditLog(
+                    username: empId,
+                    action: isSubmit ? "SubmitAssessment" : "SaveAssessmentDraft",
+                    tableName: "ChangeRequest",
+                    recordId: crId,
+                    oldValue: null,
+                    newValue: ToJson(new { ActivitiesTasks = activitiesTasks, FixedAssets = fixedAssetInfo, VendorID = vendorID, ProposalNumber = proposalNumber, Status = targetStatusName }));
+            }
 
 
             // ---------------------------------------------------------
@@ -2573,6 +2287,14 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             {
             }
 
+            WriteAuditLog(
+                username: deletedByEmpId,
+                action: "DeleteAttachment",
+                tableName: "Attachment",
+                recordId: attachmentId,
+                oldValue: ToJson(new { attachment.FileName, attachment.FilePath, Active = true }),
+                newValue: ToJson(new { Active = false }));
+
             return true;
         }
 
@@ -2654,6 +2376,18 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 draftParams.Add("@CRID", crId);
 
                 int draftRows = _connectionService.ExecuteWithPara(updateCrSql, draftParams);
+
+                if (draftRows > 0)
+                {
+                    WriteAuditLog(
+                        username: empId,
+                        action: "SaveSecurityAssessmentDraft",
+                        tableName: "ChangeRequest",
+                        recordId: crId,
+                        oldValue: null,
+                        newValue: ToJson(new { RiskAssessment = riskAssessment, SecurityRequirements = securityRequirements, Status = targetStatusName }));
+                }
+
                 return draftRows > 0;
             }
 
@@ -2745,8 +2479,20 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             parameters.Add("@Now", DateTime.Now);
 
             var success = _connectionService.ExecuteScalar(sql, parameters);
+            bool securitySubmitResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
 
-            return success != null && success != DBNull.Value && Convert.ToBoolean(success);
+            if (securitySubmitResult)
+            {
+                WriteAuditLog(
+                    username: empId,
+                    action: "SubmitSecurityAssessment",
+                    tableName: "ChangeRequest",
+                    recordId: crId,
+                    oldValue: null,
+                    newValue: ToJson(new { Status = "SecurityApproved", RiskAssessment = riskAssessment }));
+            }
+
+            return securitySubmitResult;
         }
 
         public Task<IEnumerable<ChangeRequest>> GetChangeImpactsAsync()
@@ -2847,8 +2593,20 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             parameters.Add("@Now", DateTime.Now);
 
             var success = _connectionService.ExecuteScalar(sql, parameters);
+            bool securityRejectResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
 
-            return success != null && success != DBNull.Value && Convert.ToBoolean(success);
+            if (securityRejectResult)
+            {
+                WriteAuditLog(
+                    username: empId,
+                    action: "RejectSecurityAssessment",
+                    tableName: "ChangeRequest",
+                    recordId: crId,
+                    oldValue: null,
+                    newValue: ToJson(new { Status = "SecurityRejected", Reason = rejectReason }));
+            }
+
+            return securityRejectResult;
         }
         public async Task<bool> CreateTestingAsync(int crId, IFormCollection collection, string userName, string empId)
         {
@@ -3037,6 +2795,14 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             if (!success)
                 return false;
 
+            WriteAuditLog(
+                username: empId,
+                action: isPass ? "TestPassed" : "TestFailed",
+                tableName: "ChangeRequest",
+                recordId: crId,
+                oldValue: null,
+                newValue: ToJson(new { TestResult = testResult, IsPassed = isPass }));
+
             await SaveAttachmentGroupAsync(
                 crId,
                 collection,
@@ -3112,8 +2878,20 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             parameters.Add("@Now", DateTime.Now);
 
             var successObj = _connectionService.ExecuteScalar(sql, parameters);
+            bool assignFinalApproverResult = successObj != null && successObj != DBNull.Value && Convert.ToBoolean(successObj);
 
-            return successObj != null && successObj != DBNull.Value && Convert.ToBoolean(successObj);
+            if (assignFinalApproverResult)
+            {
+                WriteAuditLog(
+                    username: approvedByEmpId,
+                    action: "AssignFinalApprover",
+                    tableName: "ChangeRequest",
+                    recordId: crId,
+                    oldValue: null,
+                    newValue: ToJson(new { Status = "FinalApprovalPending", ApproverID = approverId }));
+            }
+
+            return assignFinalApproverResult;
         }
         public async Task<bool> AcceptDevAssessment(int crId, string empNo, string securityOfficerId)
         {
@@ -3280,6 +3058,18 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             statusParams.Add("@CRID", crId);
 
             int statusRows = await Task.Run(() => _connectionService.ExecuteWithPara(updateStatusSql, statusParams));
+
+            if (statusRows > 0)
+            {
+                WriteAuditLog(
+                    username: empNo,
+                    action: "AcceptDevAssessment",
+                    tableName: "ChangeRequest",
+                    recordId: crId,
+                    oldValue: null,
+                    newValue: ToJson(new { Status = "AssessmentAccepted", SecurityOfficerID = securityOfficerId }));
+            }
+
             return statusRows > 0;
         }
         public async Task<bool> ReturnDevAssessment(int crId, string empNo)
@@ -3373,8 +3163,20 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             parameters.Add("@Now", DateTime.Now);
 
             var success = _connectionService.ExecuteScalar(sql, parameters);
+            bool returnDevAssessmentResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
 
-            return success != null && success != DBNull.Value && Convert.ToBoolean(success);
+            if (returnDevAssessmentResult)
+            {
+                WriteAuditLog(
+                    username: empNo,
+                    action: "ReturnDevAssessment",
+                    tableName: "ChangeRequest",
+                    recordId: crId,
+                    oldValue: null,
+                    newValue: ToJson(new { Status = "AssessmentReturned" }));
+            }
+
+            return returnDevAssessmentResult;
         }
         public async Task<bool> ApproveToDevelopmentAsync(int crId, string empNo)
         {
@@ -3457,8 +3259,20 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             parameters.Add("@Now", DateTime.Now);
 
             var success = _connectionService.ExecuteScalar(sql, parameters);
+            bool approveToDevelopmentResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
 
-            return success != null && success != DBNull.Value && Convert.ToBoolean(success);
+            if (approveToDevelopmentResult)
+            {
+                WriteAuditLog(
+                    username: empNo,
+                    action: "ApproveToDevelopment",
+                    tableName: "ChangeRequest",
+                    recordId: crId,
+                    oldValue: null,
+                    newValue: ToJson(new { Status = "DevelopmentApproved" }));
+            }
+
+            return approveToDevelopmentResult;
         }
 
         public async Task<bool> ProceedToDevelopmentAsync(int crId, string uatLink, string empNo)
@@ -3571,8 +3385,20 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             parameters.Add("@Now", DateTime.Now);
 
             var success = _connectionService.ExecuteScalar(sql, parameters);
+            bool proceedToDevelopmentResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
 
-            return success != null && success != DBNull.Value && Convert.ToBoolean(success);
+            if (proceedToDevelopmentResult)
+            {
+                WriteAuditLog(
+                    username: empNo,
+                    action: "ProceedToDevelopment",
+                    tableName: "ChangeRequest",
+                    recordId: crId,
+                    oldValue: null,
+                    newValue: ToJson(new { Status = "DevReturn", UATLink = uatLink }));
+            }
+
+            return proceedToDevelopmentResult;
         }
         public async Task<bool> ReturnToQAAsync(int crId, string reason, string empNo)
         {
@@ -3739,6 +3565,17 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             int testingRows = await Task.Run(() => _connectionService.ExecuteWithPara(insertTestingSql, testingParams));
 
+            if (testingRows > 0)
+            {
+                WriteAuditLog(
+                    username: empNo,
+                    action: "ReturnToQA",
+                    tableName: "ChangeRequest",
+                    recordId: crId,
+                    oldValue: null,
+                    newValue: ToJson(new { Status = "DevReturn", Reason = reason }));
+            }
+
             return testingRows > 0;
         }
 
@@ -3841,8 +3678,20 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             parameters.Add("@Now", DateTime.Now);
 
             var success = _connectionService.ExecuteScalar(sql, parameters);
+            bool finalApprovalResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
 
-            return success != null && success != DBNull.Value && Convert.ToBoolean(success);
+            if (finalApprovalResult)
+            {
+                WriteAuditLog(
+                    username: empNo,
+                    action: "FinalApproval",
+                    tableName: "ChangeRequest",
+                    recordId: crId,
+                    oldValue: null,
+                    newValue: ToJson(new { Status = "FinalApproved" }));
+            }
+
+            return finalApprovalResult;
         }
         public async Task<bool> SubmitLiveLink(int crId, string liveLink, string empNo)
         {
@@ -3940,8 +3789,20 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             parameters.Add("@Now", DateTime.Now);
 
             var success = _connectionService.ExecuteScalar(sql, parameters);
+            bool submitLiveLinkResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
 
-            return success != null && success != DBNull.Value && Convert.ToBoolean(success);
+            if (submitLiveLinkResult)
+            {
+                WriteAuditLog(
+                    username: empNo,
+                    action: "SubmitLiveLink",
+                    tableName: "ChangeRequest",
+                    recordId: crId,
+                    oldValue: null,
+                    newValue: ToJson(new { Status = "Deployed", LiveLink = liveLink }));
+            }
+
+            return submitLiveLinkResult;
         }
         public async Task<DashboardMetrics> GetDashboardMetricsAsync()
         {
@@ -4098,25 +3959,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             return await Task.FromResult(result);
         }
 
-        //public Task<HashSet<int>> GetCrIdsPendingApprovalForUserAsyncex(string empNo)
-        //{
-        //    if (string.IsNullOrWhiteSpace(empNo))
-        //    {
-        //        return Task.FromResult(new HashSet<int>());
-        //    }
-
-        //    const string sql = @"
-        //        SELECT DISTINCT CRID
-        //        FROM [CRManagementDB].[dbo].[Approval]
-        //        WHERE AssignedTo = @EmpNo
-        //          AND IsApproved IS NULL
-        //          AND Active = 1";
-
-        //    var crIds = _connectionService.Query<int>(sql, new { EmpNo = empNo }) ?? Enumerable.Empty<int>();
-
-        //    return Task.FromResult(new HashSet<int>(crIds));
-        //}
-
         public Task<List<PendingApprovalViewModel>> GetCrIdsPendingApprovalForUserAsync(string empNo)
         {
             if (string.IsNullOrWhiteSpace(empNo))
@@ -4161,7 +4003,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
         public Task<List<PendingApprovalViewModel>> GetCRPendingApprovals(int CRID)
         {
-            
+
 
             const string sql = @"
                                 SELECT DISTINCT AP.ApprovalID,AP.CRID,WS.StepName,AP.IsApproved FROM [CRManagementDB].[dbo].[Approval] AS AP
@@ -4297,5 +4139,29 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 Tester: Resolve(testerAssignee, testerStep)
             );
         }
+
+
+
+        private void WriteAuditLog(string username, string action, string tableName, int recordId, string oldValue, string newValue)
+        {
+            const string sql = @"
+                INSERT INTO [CRManagementDB].[dbo].[AuditLog]
+                    (Username, Action, TableName, RecordID, OldValue, NewValue, ActionDate, Active)
+                VALUES
+                    (@Username, @Action, @TableName, @RecordID, @OldValue, @NewValue, @ActionDate, @Active)";
+
+            var parameters = new DynamicParameters();
+            parameters.Add("@Username", username ?? string.Empty);
+            parameters.Add("@Action", action);
+            parameters.Add("@TableName", tableName);
+            parameters.Add("@RecordID", recordId);
+            parameters.Add("@OldValue", oldValue);
+            parameters.Add("@NewValue", newValue);
+            parameters.Add("@ActionDate", DateTime.Now);
+            parameters.Add("@Active", true);
+
+            _connectionService.ExecuteWithPara(sql, parameters);
+        }
+
     }
 }
