@@ -168,7 +168,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     INSERT INTO Approval
                         (CRID, StepID, AssignedBy, AssignedTo, AssignedDate, Active)
                     VALUES
-                        (@CRID, @StepID, @AssignedBy, @AssignedTo, @AssignedDate, @Active);";
+                        (@CRID, @StepID, @AssignedBy, @AssignedTo, @AssignedDate, @Active);
+                    SELECT CAST(SCOPE_IDENTITY() AS INT);";
 
                 var approvalParameters = new DynamicParameters();
                 approvalParameters.Add("@CRID", newCrId);
@@ -178,7 +179,13 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 approvalParameters.Add("@AssignedDate", DateTime.Now);
                 approvalParameters.Add("@Active", true);
 
-                int approvalRowsAffected = _connectionService.ExecuteWithPara(approvalSql, approvalParameters);
+                var approvalIdResult = _connectionService.ExecuteScalar(approvalSql, approvalParameters);
+                int approvalId = approvalIdResult == null || approvalIdResult == DBNull.Value ? 0 : Convert.ToInt32(approvalIdResult);
+                int approvalRowsAffected = approvalId > 0 ? 1 : 0;
+                if (approvalId > 0)
+                {
+                    WriteAuditLog(empId, "Create", "Approval", approvalId, null, ToJson(new { CRID = newCrId, StepID = targetStepId, AssignedBy = empId, AssignedTo = approverId, Active = true }));
+                }
 
                 return approvalRowsAffected > 0 ? newCrId : 0;
             }
@@ -452,6 +459,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
         public async Task<bool> UpdateChangeRequestAsync(int crId, IFormCollection collection, string userName, string empId)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
 
@@ -591,6 +599,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 }
             }
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empId, "Update");
             return true;
         }
         private static bool IsDuplicateCrNumberError(Exception ex)
@@ -627,6 +636,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
         public async Task<bool> ApproveChangeRequestAsync(int crId, int approverId, int testerId, string approvedByEmpId)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
             if (approverId <= 0)
@@ -769,6 +779,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             int assessmentRows = InsertApproval(assessmentStepId, approverId);
             int testingRows = InsertApproval(testingStepId, testerId);
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, approvedByEmpId, "Approve");
             return assessmentRows > 0 && testingRows > 0;
         }
         public async Task<IEnumerable<ChangeRequest>> GetAllChangeRequestsDraftsAsync(string empNo)
@@ -1696,6 +1707,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             string rejectReason,
             string rejectedByEmpId)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
 
@@ -1756,11 +1768,13 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     newValue: ToJson(new { Status = "Rejected", Reason = rejectReason }));
             }
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, rejectedByEmpId, "Reject");
             return statusRowsAffected > 0;
         }
 
         public async Task<bool> SubmitChangeRequestAsync(int crId, string submittedByEmpId)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
 
@@ -1796,6 +1810,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                             oldValue: ToJson(new { Status = "Draft" }),
                             newValue: ToJson(new { Status = "Submitted", CRNumber = newCrNumber }));
                     }
+                    WriteRelatedTableAuditChanges(relatedAuditBefore, crId, submittedByEmpId, "Submit");
                     return rowsAffected > 0;
                 }
                 catch (Exception ex) when (attempt < maxAttempts && IsDuplicateCrNumberError(ex))
@@ -1804,11 +1819,13 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 }
             }
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, submittedByEmpId, "Submit");
             return false;
         }
 
         public async Task<bool> DeleteChangeRequestAsync(int crId, string requestedByEmpId)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
 
@@ -1840,12 +1857,14 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     newValue: ToJson(new { Active = false }));
             }
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, requestedByEmpId, "Delete");
             return rowsAffected > 0;
         }
 
 
         public async Task<bool> CreateAssessmentAsync(int crId, IFormCollection collection, string userName, string empId)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
 
@@ -1968,6 +1987,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     empId);
             }
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empId, "CreateAssessment");
             return true;
         }
 
@@ -2259,6 +2279,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             var attachment = await GetAttachmentByIdAsync(attachmentId);
             if (attachment == null)
                 return false;
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(attachment.CRID);
 
             const string updateSql = @"
                 UPDATE [CRManagementDB].[dbo].[Attachment]
@@ -2295,12 +2316,14 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 oldValue: ToJson(new { attachment.FileName, attachment.FilePath, Active = true }),
                 newValue: ToJson(new { Active = false }));
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, attachment.CRID, deletedByEmpId, "DeleteAttachment");
             return true;
         }
 
 
         public async Task<bool> CreateAssessmentSecurityAsync(int crId, IFormCollection collection, string userName, string empId)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
 
@@ -2388,6 +2411,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                         newValue: ToJson(new { RiskAssessment = riskAssessment, SecurityRequirements = securityRequirements, Status = targetStatusName }));
                 }
 
+                WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empId, "SaveSecurityAssessmentDraft");
                 return draftRows > 0;
             }
 
@@ -2492,6 +2516,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     newValue: ToJson(new { Status = "SecurityApproved", RiskAssessment = riskAssessment }));
             }
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empId, "CreateAssessmentSecurity");
             return securitySubmitResult;
         }
 
@@ -2512,6 +2537,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
         public async Task<bool> RejectAssessmentSecurityAsync(int crId, IFormCollection collection, string userName, string empId)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
 
@@ -2606,10 +2632,12 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     newValue: ToJson(new { Status = "SecurityRejected", Reason = rejectReason }));
             }
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empId, "RejectAssessmentSecurity");
             return securityRejectResult;
         }
         public async Task<bool> CreateTestingAsync(int crId, IFormCollection collection, string userName, string empId)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
 
@@ -2810,10 +2838,12 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 "QA Report",
                 userName);
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empId, "CreateTesting");
             return true;
         }
         public async Task<bool> AssignFinalApproverAsync(int crId, int approverId, string approvedByEmpId)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
             if (approverId <= 0)
@@ -2891,10 +2921,12 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     newValue: ToJson(new { Status = "FinalApprovalPending", ApproverID = approverId }));
             }
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, approvedByEmpId, "AssignFinalApprover");
             return assignFinalApproverResult;
         }
         public async Task<bool> AcceptDevAssessment(int crId, string empNo, string securityOfficerId)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
 
@@ -3070,10 +3102,12 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     newValue: ToJson(new { Status = "AssessmentAccepted", SecurityOfficerID = securityOfficerId }));
             }
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "AcceptDevAssessment");
             return statusRows > 0;
         }
         public async Task<bool> ReturnDevAssessment(int crId, string empNo)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
 
@@ -3176,10 +3210,12 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     newValue: ToJson(new { Status = "AssessmentReturned" }));
             }
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "ReturnDevAssessment");
             return returnDevAssessmentResult;
         }
         public async Task<bool> ApproveToDevelopmentAsync(int crId, string empNo)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
 
@@ -3272,11 +3308,13 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     newValue: ToJson(new { Status = "DevelopmentApproved" }));
             }
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "ApproveToDevelopment");
             return approveToDevelopmentResult;
         }
 
         public async Task<bool> ProceedToDevelopmentAsync(int crId, string uatLink, string empNo)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
 
@@ -3398,10 +3436,12 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     newValue: ToJson(new { Status = "DevReturn", UATLink = uatLink }));
             }
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "ProceedToDevelopment");
             return proceedToDevelopmentResult;
         }
         public async Task<bool> ReturnToQAAsync(int crId, string reason, string empNo)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
             if (string.IsNullOrWhiteSpace(reason))
@@ -3576,11 +3616,13 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     newValue: ToJson(new { Status = "DevReturn", Reason = reason }));
             }
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "ReturnToQA");
             return testingRows > 0;
         }
 
         public async Task<bool> FinalApproval(int crId, string empNo)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
 
@@ -3691,10 +3733,12 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     newValue: ToJson(new { Status = "FinalApproved" }));
             }
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "FinalApproval");
             return finalApprovalResult;
         }
         public async Task<bool> SubmitLiveLink(int crId, string liveLink, string empNo)
         {
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
 
@@ -3802,6 +3846,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     newValue: ToJson(new { Status = "Deployed", LiveLink = liveLink }));
             }
 
+            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "SubmitLiveLink");
             return submitLiveLinkResult;
         }
         public async Task<DashboardMetrics> GetDashboardMetricsAsync()
@@ -4141,6 +4186,102 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
         }
 
 
+
+
+        // Captures workflow/detail rows related to one CR before a workflow operation.
+        // Only tables actually modified by this service are included here.
+        private Dictionary<string, Dictionary<int, string>> CaptureRelatedAuditSnapshot(int crId)
+        {
+            var snapshot = new Dictionary<string, Dictionary<int, string>>(StringComparer.OrdinalIgnoreCase);
+
+            if (crId <= 0)
+                return snapshot;
+
+            var tables = new[]
+            {
+                (Table: "Approval", Key: "ApprovalID"),
+                (Table: "Attachment", Key: "AttachmentID"),
+                (Table: "Testing", Key: "TestID"),
+                (Table: "Deployment", Key: "DeploymentID")
+            };
+
+            foreach (var item in tables)
+            {
+                // Table and key names come only from the fixed whitelist above.
+                string sql = $@"
+                    SELECT (
+                        SELECT *
+                        FROM [CRManagementDB].[dbo].[{item.Table}]
+                        WHERE CRID = @CRID
+                        FOR JSON PATH
+                    ) AS JsonData;";
+
+                var jsonResult = _connectionService.ExecuteScalar(sql, new { CRID = crId });
+                var json = jsonResult == null || jsonResult == DBNull.Value
+                    ? "[]"
+                    : jsonResult.ToString();
+
+                var rows = new Dictionary<int, string>();
+
+                if (!string.IsNullOrWhiteSpace(json))
+                {
+                    using var document = JsonDocument.Parse(json);
+
+                    foreach (var element in document.RootElement.EnumerateArray())
+                    {
+                        if (!element.TryGetProperty(item.Key, out var keyElement) ||
+                            !keyElement.TryGetInt32(out var recordId))
+                            continue;
+
+                        rows[recordId] = JsonSerializer.Serialize(element);
+                    }
+                }
+
+                snapshot[item.Table] = rows;
+            }
+
+            return snapshot;
+        }
+
+        private void WriteRelatedTableAuditChanges(
+            Dictionary<string, Dictionary<int, string>> before,
+            int crId,
+            string username,
+            string action)
+        {
+            if (before == null || crId <= 0)
+                return;
+
+            var after = CaptureRelatedAuditSnapshot(crId);
+
+            foreach (var table in before.Keys)
+            {
+                before.TryGetValue(table, out var oldRows);
+                after.TryGetValue(table, out var newRows);
+
+                oldRows ??= new Dictionary<int, string>();
+                newRows ??= new Dictionary<int, string>();
+
+                var recordIds = oldRows.Keys.Union(newRows.Keys);
+
+                foreach (var recordId in recordIds)
+                {
+                    oldRows.TryGetValue(recordId, out var oldJson);
+                    newRows.TryGetValue(recordId, out var newJson);
+
+                    if (string.Equals(oldJson, newJson, StringComparison.Ordinal))
+                        continue;
+
+                    WriteAuditLog(
+                        username: username,
+                        action: action,
+                        tableName: table,
+                        recordId: recordId,
+                        oldValue: oldJson,
+                        newValue: newJson);
+                }
+            }
+        }
 
         private void WriteAuditLog(string username, string action, string tableName, int recordId, string oldValue, string newValue)
         {
