@@ -26,6 +26,19 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
         private readonly _ConnectionService _connectionService;
         private readonly string _attachmentRootFolder;
 
+        // Whitelist of tables (and their PK column) that participate in full-row
+        // before/after audit snapshots. ChangeRequest is now included here so every
+        // workflow action captures ALL columns of the CR row, not just the fields
+        // that particular method happened to touch.
+        private static readonly (string Table, string Key)[] AuditedTables = new[]
+        {
+            (Table: "ChangeRequest", Key: "CRID"),
+            (Table: "Approval", Key: "ApprovalID"),
+            (Table: "Attachment", Key: "AttachmentID"),
+            (Table: "Testing", Key: "TestID"),
+            (Table: "Deployment", Key: "DeploymentID")
+        };
+
         public ChangeRequestService(_ConnectionService connectionService, IConfiguration configuration)
         {
             _connectionService = connectionService;
@@ -121,13 +134,10 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             if (newCrId <= 0)
                 return 0;
 
-            WriteAuditLog(
-                username: empId,
-                action: "Create",
-                tableName: "ChangeRequest",
-                recordId: newCrId,
-                oldValue: null,
-                newValue: ToJson(new { ChangeTitle = changeTitle, StatusID = statusId, DivisionID = divisionId, ModuleID = moduleId }));
+            // Full-row audit for the brand-new ChangeRequest: there is no "before" state
+            // (it didn't exist), so we snapshot before (empty/absent) and after (the full
+            // inserted row) and let the diff-based writer log every column.
+            var relatedAuditBeforeCreate = CaptureRelatedAuditSnapshot(newCrId);
 
             if (hasApprover)
             {
@@ -182,13 +192,13 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 var approvalIdResult = _connectionService.ExecuteScalar(approvalSql, approvalParameters);
                 int approvalId = approvalIdResult == null || approvalIdResult == DBNull.Value ? 0 : Convert.ToInt32(approvalIdResult);
                 int approvalRowsAffected = approvalId > 0 ? 1 : 0;
-                if (approvalId > 0)
-                {
-                    WriteAuditLog(empId, "Create", "Approval", approvalId, null, ToJson(new { CRID = newCrId, StepID = targetStepId, AssignedBy = empId, AssignedTo = approverId, Active = true }));
-                }
+
+                WriteRelatedTableAuditChanges(relatedAuditBeforeCreate, newCrId, empId, "Create");
 
                 return approvalRowsAffected > 0 ? newCrId : 0;
             }
+
+            WriteRelatedTableAuditChanges(relatedAuditBeforeCreate, newCrId, empId, "Create");
 
             return newCrId;
         }
@@ -534,14 +544,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             if (crRowsAffected <= 0)
                 return false;
 
-            WriteAuditLog(
-                username: empId,
-                action: "Update",
-                tableName: "ChangeRequest",
-                recordId: crId,
-                oldValue: null,
-                newValue: ToJson(new { ChangeTitle = changeTitle, Summary = summary, StatusID = draftStatusId, DivisionID = divisionId, ModuleID = moduleId }));
-
             if (hasApprover)
             {
                 const string getStepIdSql = @"
@@ -644,14 +646,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             if (testerId <= 0)
                 throw new ArgumentException("Please select a valid QA user to assign.");
 
-            // Snapshot the status before changing it
-            const string getOldStatusSql = @"
-                SELECT s.StatusName
-                FROM [CRManagementDB].[dbo].[ChangeRequest] cr
-                LEFT JOIN [CRManagementDB].[dbo].[CRStatus] s ON s.StatusID = cr.StatusID
-                WHERE cr.CRID = @CRID";
-            var oldStatus = _connectionService.ExecuteScalar(getOldStatusSql, new { CRID = crId })?.ToString();
-
             const string updateApprovalSql = @"
                 UPDATE Approval
                 SET IsApproved = 1,
@@ -696,17 +690,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             if (statusRowsAffected <= 0)
                 return false;
-
-            // --- Audit: status transition ---
-            WriteAuditLog(
-                username: approvedByEmpId,
-                action: "Approve",
-                tableName: "ChangeRequest",
-                recordId: crId,
-                oldValue: ToJson(new { Status = oldStatus }),
-                newValue: ToJson(new { Status = "Approved", ApproverID = approverId, TesterID = testerId }));
-
-            // ... rest of the method (workflow step inserts) stays unchanged
 
             // Fetch the WorkflowID for "Development CR Workflow"
             const string getWorkflowIdSql = @"
@@ -1757,17 +1740,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     updateStatusSql,
                     statusParameters);
 
-            if (statusRowsAffected > 0)
-            {
-                WriteAuditLog(
-                    username: rejectedByEmpId,
-                    action: "Reject",
-                    tableName: "ChangeRequest",
-                    recordId: crId,
-                    oldValue: null,
-                    newValue: ToJson(new { Status = "Rejected", Reason = rejectReason }));
-            }
-
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, rejectedByEmpId, "Reject");
             return statusRowsAffected > 0;
         }
@@ -1800,16 +1772,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 try
                 {
                     int rowsAffected = _connectionService.ExecuteWithPara(updateSql, parameters);
-                    if (rowsAffected > 0)
-                    {
-                        WriteAuditLog(
-                            username: submittedByEmpId,
-                            action: "Submit",
-                            tableName: "ChangeRequest",
-                            recordId: crId,
-                            oldValue: ToJson(new { Status = "Draft" }),
-                            newValue: ToJson(new { Status = "Submitted", CRNumber = newCrNumber }));
-                    }
                     WriteRelatedTableAuditChanges(relatedAuditBefore, crId, submittedByEmpId, "Submit");
                     return rowsAffected > 0;
                 }
@@ -1845,17 +1807,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             _connectionService.ExecuteWithPara(deactivateApprovalsSql, parameters);
             int rowsAffected = _connectionService.ExecuteWithPara(deactivateCrSql, parameters);
-
-            if (rowsAffected > 0)
-            {
-                WriteAuditLog(
-                    username: requestedByEmpId,
-                    action: "Delete",
-                    tableName: "ChangeRequest",
-                    recordId: crId,
-                    oldValue: ToJson(new { Active = true }),
-                    newValue: ToJson(new { Active = false }));
-            }
 
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, requestedByEmpId, "Delete");
             return rowsAffected > 0;
@@ -1930,18 +1881,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             crParameters.Add("@CRID", crId);
 
             int assessmentRowsAffected = _connectionService.ExecuteWithPara(updateCrSql, crParameters);
-
-            if (assessmentRowsAffected > 0)
-            {
-                WriteAuditLog(
-                    username: empId,
-                    action: isSubmit ? "SubmitAssessment" : "SaveAssessmentDraft",
-                    tableName: "ChangeRequest",
-                    recordId: crId,
-                    oldValue: null,
-                    newValue: ToJson(new { ActivitiesTasks = activitiesTasks, FixedAssets = fixedAssetInfo, VendorID = vendorID, ProposalNumber = proposalNumber, Status = targetStatusName }));
-            }
-
 
             // ---------------------------------------------------------
             // Save SRS Attachments
@@ -2308,14 +2247,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             {
             }
 
-            WriteAuditLog(
-                username: deletedByEmpId,
-                action: "DeleteAttachment",
-                tableName: "Attachment",
-                recordId: attachmentId,
-                oldValue: ToJson(new { attachment.FileName, attachment.FilePath, Active = true }),
-                newValue: ToJson(new { Active = false }));
-
             WriteRelatedTableAuditChanges(relatedAuditBefore, attachment.CRID, deletedByEmpId, "DeleteAttachment");
             return true;
         }
@@ -2399,17 +2330,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 draftParams.Add("@CRID", crId);
 
                 int draftRows = _connectionService.ExecuteWithPara(updateCrSql, draftParams);
-
-                if (draftRows > 0)
-                {
-                    WriteAuditLog(
-                        username: empId,
-                        action: "SaveSecurityAssessmentDraft",
-                        tableName: "ChangeRequest",
-                        recordId: crId,
-                        oldValue: null,
-                        newValue: ToJson(new { RiskAssessment = riskAssessment, SecurityRequirements = securityRequirements, Status = targetStatusName }));
-                }
 
                 WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empId, "SaveSecurityAssessmentDraft");
                 return draftRows > 0;
@@ -2504,17 +2424,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             var success = _connectionService.ExecuteScalar(sql, parameters);
             bool securitySubmitResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
-
-            if (securitySubmitResult)
-            {
-                WriteAuditLog(
-                    username: empId,
-                    action: "SubmitSecurityAssessment",
-                    tableName: "ChangeRequest",
-                    recordId: crId,
-                    oldValue: null,
-                    newValue: ToJson(new { Status = "SecurityApproved", RiskAssessment = riskAssessment }));
-            }
 
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empId, "CreateAssessmentSecurity");
             return securitySubmitResult;
@@ -2620,17 +2529,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             var success = _connectionService.ExecuteScalar(sql, parameters);
             bool securityRejectResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
-
-            if (securityRejectResult)
-            {
-                WriteAuditLog(
-                    username: empId,
-                    action: "RejectSecurityAssessment",
-                    tableName: "ChangeRequest",
-                    recordId: crId,
-                    oldValue: null,
-                    newValue: ToJson(new { Status = "SecurityRejected", Reason = rejectReason }));
-            }
 
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empId, "RejectAssessmentSecurity");
             return securityRejectResult;
@@ -2821,15 +2719,10 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             bool success = successObj != null && successObj != DBNull.Value && Convert.ToBoolean(successObj);
 
             if (!success)
+            {
+                WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empId, "CreateTesting");
                 return false;
-
-            WriteAuditLog(
-                username: empId,
-                action: isPass ? "TestPassed" : "TestFailed",
-                tableName: "ChangeRequest",
-                recordId: crId,
-                oldValue: null,
-                newValue: ToJson(new { TestResult = testResult, IsPassed = isPass }));
+            }
 
             await SaveAttachmentGroupAsync(
                 crId,
@@ -2909,17 +2802,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             var successObj = _connectionService.ExecuteScalar(sql, parameters);
             bool assignFinalApproverResult = successObj != null && successObj != DBNull.Value && Convert.ToBoolean(successObj);
-
-            if (assignFinalApproverResult)
-            {
-                WriteAuditLog(
-                    username: approvedByEmpId,
-                    action: "AssignFinalApprover",
-                    tableName: "ChangeRequest",
-                    recordId: crId,
-                    oldValue: null,
-                    newValue: ToJson(new { Status = "FinalApprovalPending", ApproverID = approverId }));
-            }
 
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, approvedByEmpId, "AssignFinalApprover");
             return assignFinalApproverResult;
@@ -3091,17 +2973,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             int statusRows = await Task.Run(() => _connectionService.ExecuteWithPara(updateStatusSql, statusParams));
 
-            if (statusRows > 0)
-            {
-                WriteAuditLog(
-                    username: empNo,
-                    action: "AcceptDevAssessment",
-                    tableName: "ChangeRequest",
-                    recordId: crId,
-                    oldValue: null,
-                    newValue: ToJson(new { Status = "AssessmentAccepted", SecurityOfficerID = securityOfficerId }));
-            }
-
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "AcceptDevAssessment");
             return statusRows > 0;
         }
@@ -3199,17 +3070,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             var success = _connectionService.ExecuteScalar(sql, parameters);
             bool returnDevAssessmentResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
 
-            if (returnDevAssessmentResult)
-            {
-                WriteAuditLog(
-                    username: empNo,
-                    action: "ReturnDevAssessment",
-                    tableName: "ChangeRequest",
-                    recordId: crId,
-                    oldValue: null,
-                    newValue: ToJson(new { Status = "AssessmentReturned" }));
-            }
-
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "ReturnDevAssessment");
             return returnDevAssessmentResult;
         }
@@ -3296,17 +3156,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             var success = _connectionService.ExecuteScalar(sql, parameters);
             bool approveToDevelopmentResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
-
-            if (approveToDevelopmentResult)
-            {
-                WriteAuditLog(
-                    username: empNo,
-                    action: "ApproveToDevelopment",
-                    tableName: "ChangeRequest",
-                    recordId: crId,
-                    oldValue: null,
-                    newValue: ToJson(new { Status = "DevelopmentApproved" }));
-            }
 
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "ApproveToDevelopment");
             return approveToDevelopmentResult;
@@ -3425,17 +3274,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             var success = _connectionService.ExecuteScalar(sql, parameters);
             bool proceedToDevelopmentResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
 
-            if (proceedToDevelopmentResult)
-            {
-                WriteAuditLog(
-                    username: empNo,
-                    action: "ProceedToDevelopment",
-                    tableName: "ChangeRequest",
-                    recordId: crId,
-                    oldValue: null,
-                    newValue: ToJson(new { Status = "DevReturn", UATLink = uatLink }));
-            }
-
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "ProceedToDevelopment");
             return proceedToDevelopmentResult;
         }
@@ -3524,7 +3362,10 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             int statusRows = await Task.Run(() => _connectionService.ExecuteWithPara(updateStatusSql, statusParams));
 
             if (statusRows <= 0)
+            {
+                WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "ReturnToQA");
                 return false;
+            }
 
             // ---- 4. Close the division head's pending row as returned (reason in Comments) ----
             const string closeRowSql = @"
@@ -3578,7 +3419,10 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             int approvalRows = await Task.Run(() => _connectionService.ExecuteWithPara(insertApprovalSql, insertApprovalParams));
 
             if (approvalRows <= 0)
+            {
+                WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "ReturnToQA");
                 return false;
+            }
 
             // ---- 6. New Testing record for the retest: next cycle, same UAT link, no result yet ----
             // 8 columns -> 8 values (the column order below must match the value order)
@@ -3604,17 +3448,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             testingParams.Add("@CRID", crId);
 
             int testingRows = await Task.Run(() => _connectionService.ExecuteWithPara(insertTestingSql, testingParams));
-
-            if (testingRows > 0)
-            {
-                WriteAuditLog(
-                    username: empNo,
-                    action: "ReturnToQA",
-                    tableName: "ChangeRequest",
-                    recordId: crId,
-                    oldValue: null,
-                    newValue: ToJson(new { Status = "DevReturn", Reason = reason }));
-            }
 
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "ReturnToQA");
             return testingRows > 0;
@@ -3722,17 +3555,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             var success = _connectionService.ExecuteScalar(sql, parameters);
             bool finalApprovalResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
 
-            if (finalApprovalResult)
-            {
-                WriteAuditLog(
-                    username: empNo,
-                    action: "FinalApproval",
-                    tableName: "ChangeRequest",
-                    recordId: crId,
-                    oldValue: null,
-                    newValue: ToJson(new { Status = "FinalApproved" }));
-            }
-
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "FinalApproval");
             return finalApprovalResult;
         }
@@ -3834,17 +3656,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             var success = _connectionService.ExecuteScalar(sql, parameters);
             bool submitLiveLinkResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
-
-            if (submitLiveLinkResult)
-            {
-                WriteAuditLog(
-                    username: empNo,
-                    action: "SubmitLiveLink",
-                    tableName: "ChangeRequest",
-                    recordId: crId,
-                    oldValue: null,
-                    newValue: ToJson(new { Status = "Deployed", LiveLink = liveLink }));
-            }
 
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "SubmitLiveLink");
             return submitLiveLinkResult;
@@ -4188,8 +3999,12 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
 
 
-        // Captures workflow/detail rows related to one CR before a workflow operation.
-        // Only tables actually modified by this service are included here.
+        // Captures full-row (ALL columns) snapshots of every audited table for one CR,
+        // keyed by that table's primary key. Used both before and after a workflow
+        // operation so WriteRelatedTableAuditChanges can diff and log complete
+        // old/new row JSON — never a hand-picked subset of fields.
+        // ChangeRequest itself is included in AuditedTables, so this single mechanism
+        // now covers the parent CR row as well as its related detail tables.
         private Dictionary<string, Dictionary<int, string>> CaptureRelatedAuditSnapshot(int crId)
         {
             var snapshot = new Dictionary<string, Dictionary<int, string>>(StringComparer.OrdinalIgnoreCase);
@@ -4197,24 +4012,24 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             if (crId <= 0)
                 return snapshot;
 
-            var tables = new[]
-            {
-                (Table: "Approval", Key: "ApprovalID"),
-                (Table: "Attachment", Key: "AttachmentID"),
-                (Table: "Testing", Key: "TestID"),
-                (Table: "Deployment", Key: "DeploymentID")
-            };
-
-            foreach (var item in tables)
+            foreach (var item in AuditedTables)
             {
                 // Table and key names come only from the fixed whitelist above.
-                string sql = $@"
-                    SELECT (
-                        SELECT *
-                        FROM [CRManagementDB].[dbo].[{item.Table}]
-                        WHERE CRID = @CRID
-                        FOR JSON PATH
-                    ) AS JsonData;";
+                string sql = item.Table.Equals("ChangeRequest", StringComparison.OrdinalIgnoreCase)
+                    ? $@"
+                        SELECT (
+                            SELECT *
+                            FROM [CRManagementDB].[dbo].[{item.Table}]
+                            WHERE {item.Key} = @CRID
+                            FOR JSON PATH
+                        ) AS JsonData;"
+                    : $@"
+                        SELECT (
+                            SELECT *
+                            FROM [CRManagementDB].[dbo].[{item.Table}]
+                            WHERE CRID = @CRID
+                            FOR JSON PATH
+                        ) AS JsonData;";
 
                 var jsonResult = _connectionService.ExecuteScalar(sql, new { CRID = crId });
                 var json = jsonResult == null || jsonResult == DBNull.Value
