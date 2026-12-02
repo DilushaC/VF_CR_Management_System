@@ -1,0 +1,46 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<OutputType>Exe</OutputType>
+		<TargetFramework>net8.0</TargetFramework>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<Content Include="..\VF_CR_Management_System\appsettings.json"
+				 Link="appsettings.json">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</Content>
+	</ItemGroup>
+
+	<ItemGroup>
+		<PackageReference Include="MailKit" Version="5.0.0" />
+		<PackageReference Include="NETCore.MailKit" Version="2.1.0" />
+		<PackageReference Include="RazorLight" Version="2.3.1" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\VF_CR_Management_System.Business\VF_CR_Management_System.Business.csproj" />
+		<ProjectReference Include="..\VF_CR_Management_System.Data\VF_CR_Management_System.Data.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<Content Include="..\VF_CR_Management_System.Data\EmailTemplates\**\*.cshtml"
+				 Link="EmailTemplates\%(RecursiveDir)%(Filename)%(Extension)">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</Content>
+	</ItemGroup>
+
+
+	<PropertyGroup>
+		<OutputType>Exe</OutputType>
+		<TargetFramework>net8.0</TargetFramework>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+
+		<!-- Required for RazorLight runtime compilation -->
+		<PreserveCompilationContext>true</PreserveCompilationContext>
+
+	</PropertyGroup>
+</Project>

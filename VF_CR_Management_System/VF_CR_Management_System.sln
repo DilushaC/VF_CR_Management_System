@@ -9,6 +9,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VF_CR_Management_System.Bus
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VF_CR_Management_System.Data", "VF_CR_Management_System.Data\VF_CR_Management_System.Data.csproj", "{AD92C2C7-ADD5-4016-8ED9-434C294F1CD3}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VF_CR_Management_System.EmailService", "VF_CR_Management_System.EmailService\VF_CR_Management_System.EmailService.csproj", "{4D334ECD-6E01-4F39-9EC9-FEC35204354C}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -27,6 +29,10 @@ Global
 		{AD92C2C7-ADD5-4016-8ED9-434C294F1CD3}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{AD92C2C7-ADD5-4016-8ED9-434C294F1CD3}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{AD92C2C7-ADD5-4016-8ED9-434C294F1CD3}.Release|Any CPU.Build.0 = Release|Any CPU
+		{4D334ECD-6E01-4F39-9EC9-FEC35204354C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4D334ECD-6E01-4F39-9EC9-FEC35204354C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4D334ECD-6E01-4F39-9EC9-FEC35204354C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4D334ECD-6E01-4F39-9EC9-FEC35204354C}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

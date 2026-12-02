@@ -1,0 +1,233 @@
+﻿@model PolicyManagement.Data.OtherModels.EmailRequest;
+
+@{
+    var CurrentYear = System.DateTime.Now.Year;
+}
+
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Policy &amp; Procedure Hub - Expired Policy Reminder</title>
+
+    <style>
+        body {
+            font-family: Arial, Helvetica, sans-serif;
+            background-color: #f1f5f9;
+            margin: 0;
+            padding: 0;
+        }
+
+        .email-wrapper {
+            width: 100%;
+            padding: 30px 0;
+        }
+
+        .email-container {
+            max-width: 620px;
+            margin: 0 auto;
+            background-color: #ffffff;
+            border-radius: 10px;
+            overflow: hidden;
+            box-shadow: 0 3px 12px rgba(0, 0, 0, 0.12);
+        }
+
+        .content {
+            padding: 30px;
+            font-size: 14px;
+            color: #333333;
+            line-height: 1.7;
+            background-color: #eef6ff;
+        }
+
+            .content p {
+                margin: 0 0 16px 0;
+            }
+
+        .greeting {
+            font-size: 15px;
+            font-weight: bold;
+            color: #1f2937;
+        }
+
+        .policy-box {
+            background-color: #ffffff;
+            border-left: 5px solid #0d6efd;
+            padding: 16px 18px;
+            margin: 20px 0;
+            border-radius: 5px;
+        }
+
+        .policy-title {
+            font-weight: bold;
+            color: #0b5ed7;
+            font-size: 15px;
+            margin-bottom: 10px;
+        }
+
+        .policy-details {
+            margin: 0;
+            padding: 0;
+        }
+
+            .policy-details p {
+                margin: 7px 0;
+            }
+
+        .due-box {
+            background-color: #fff4e5;
+            border: 1px solid #ffc107;
+            border-radius: 6px;
+            padding: 15px 18px;
+            margin: 20px 0;
+        }
+
+        .due-title {
+            color: #b26a00;
+            font-weight: bold;
+        }
+
+        .action-box {
+            background-color: #fef2f2;
+            border-left: 5px solid #dc3545;
+            padding: 15px 18px;
+            margin: 20px 0;
+            border-radius: 5px;
+        }
+
+            .action-box strong {
+                color: #b02a37;
+            }
+
+        .footer {
+            background-color: #EBEBED;
+            padding: 18px 30px;
+            border-top: 1px solid #e5e7eb;
+            font-size: 11px;
+            color: #777777;
+            line-height: 1.6;
+        }
+
+            .footer strong {
+                color: #555555;
+            }
+    </style>
+</head>
+
+<body>
+    <div class="email-wrapper">
+        <div class="email-container">
+
+            <!-- Header -->
+            <table width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                    <td bgcolor="#0D6EFD"
+                        style="background-color: #0D6EFD; padding: 25px 30px; font-family: Arial, Helvetica, sans-serif; color: #FFFFFF;">
+
+                        <div style="font-size: 23px; font-weight: bold; line-height: 30px; color: #FFFFFF;">
+                            Notification from Policy &amp; Procedure Hub
+                        </div>
+
+                        <div style="font-size: 13px; line-height: 20px; color: #FFFFFF; padding-top: 6px;">
+                            Policy / Procedure Manual Expired - Review Document Not Received
+                        </div>
+
+                    </td>
+                </tr>
+            </table>
+
+            <!-- Content -->
+            <div class="content">
+
+                <p class="greeting">
+                    Dear @Model.AdModel.Title,
+                </p>
+
+                <p>
+                    This is to inform you that the policy assigned to you
+                    <b>expired on @Model.Model.ExpiryDate</b>,
+                    and the required review document has not yet been received
+                    by the Compliance Division.
+                </p>
+
+                <p>
+                    Please complete the policy review and submit the required
+                    document to <b>Senior Manager – Compliance</b> for necessary
+                    action and Board approval.
+                </p>
+
+                <!-- Policy Details -->
+                <div class="policy-box">
+
+                    <div class="policy-title">
+                        Policy Details:
+                    </div>
+
+                    <div class="policy-details">
+
+                        <p>
+                            <b>Policy Name:</b>
+                            @Model.Model.PolicyName
+                        </p>
+
+                        <p>
+                            <b>Policy Owner / Responsible Person:</b>
+                            @Model.AdModel.Title
+                        </p>
+
+                        <p>
+                            <b>Expiry Date:</b>
+                            @Model.Model.ExpiryDate
+                        </p>
+
+                        <p>
+                            <b>Review Document:</b>
+                            Not Received
+                        </p>
+
+                    </div>
+                </div>
+
+                <!-- Action Box -->
+                <div class="action-box">
+
+                    <strong>Required Action:</strong>
+                    <br />
+
+                    <b>Urgent review is required.</b>
+                    Please submit the updated document with changes highlighted
+                    in an Annexure. If no changes are required, please confirm
+                    by email.
+                </div>
+
+                <p>
+                    Please treat this as a priority and take the required action
+                    <b>without further delay.</b>
+                </p>
+                <p>
+                    Message from <b>Compliance Department.</b>
+                </p>
+
+            </div>
+
+            <!-- Footer -->
+            <div class="footer">
+
+                <strong>Policy &amp; Procedure Hub</strong><br />
+                <strong>Compliance Department</strong><br />
+
+                This is a system-generated email.
+                Please do not reply to this email.<br />
+
+                &copy; @CurrentYear Vallibel Finance PLC.
+                All rights reserved.
+
+            </div>
+
+        </div>
+    </div>
+</body>
+</html>
+
+
+
