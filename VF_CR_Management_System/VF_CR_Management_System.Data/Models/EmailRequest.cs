@@ -13,6 +13,7 @@ namespace VF_CR_Management_System.Data.Models
         public string TemplateName { get; set; }
         //public PolicyManagementProcess Model { get; set; }
         public ADUserModel AdModel { get; set; }
+        public int Model { get; set; }
         public List<string> ccEmailsModel { get; set; } = new();
         //public T ModelList { get; set; }
 
