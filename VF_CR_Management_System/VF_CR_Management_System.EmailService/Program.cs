@@ -22,7 +22,7 @@ namespace VF_CR_Management_System.EmailService
         public static async Task Main(string[] args)
         {
 
-            Console.WriteLine("Welcome to Policy & Procedure Hub System Mail Service!");
+            Console.WriteLine("Welcome to CR Management System Mail Service!");
 
             try
             {
@@ -93,6 +93,10 @@ namespace VF_CR_Management_System.EmailService
                 await emailService.SendReminder1();
 
                 Console.WriteLine("SendReminder1 completed.");
+
+                await emailService.SendRejectionNotification1();
+
+                Console.WriteLine("SendRejectionNotification1 completed.");
             }
             catch (Exception ex)
             {

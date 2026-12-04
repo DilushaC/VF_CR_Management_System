@@ -34,8 +34,7 @@ namespace VF_CR_Management_System.EmailService
         }
 
         /// <summary>
-        /// Represents one pending approval row, with the resolved recipient email
-        /// filled in after looking it up in UserManagementRevamp.
+        /// Represents one pending approval row.
         /// </summary>
         private class PendingApprovalRow
         {
@@ -46,7 +45,18 @@ namespace VF_CR_Management_System.EmailService
             public int AssignedTo { get; set; }
             public DateTime? AssignedDate { get; set; }
             public DateTime? TargetDate { get; set; }
-            public string Email { get; set; } // resolved from Users table
+        }
+
+        /// <summary>
+        /// A UserManagementRevamp.Users row we care about for email building:
+        /// UserName (the numeric-looking login id that Approval/ChangeRequest
+        /// reference), display name, and Email.
+        /// </summary>
+        private class UserInfo
+        {
+            public string UserName { get; set; }
+            public string FullName { get; set; }
+            public string Email { get; set; }
         }
 
         /// <summary>
@@ -61,6 +71,13 @@ namespace VF_CR_Management_System.EmailService
             // { 4, "..." },
             // TODO: add the rest of the StepID -> TemplateName mappings here
         };
+
+        // StepID for the Division Head approval step, and the template used
+        // when that step is rejected (IsApproved = 0). The rejection email
+        // goes to AssignedBy (the person who assigned the approval), not
+        // AssignedTo (the approver who rejected it).
+        private const int DivisionHeadStepID = 1;
+        private const string DivisionHeadRejectionTemplate = "DivisionHeadRejection";
 
         public async Task SendReminder1()
         {
@@ -110,15 +127,32 @@ namespace VF_CR_Management_System.EmailService
                 return;
             }
 
-            // 3. Resolve AssignedTo (Users.Id) -> Email from UserManagementRevamp
-            var userIds = pendingApprovals.Select(p => p.AssignedTo).Distinct().ToList();
-            var emailLookup = GetUserEmails(userIds);
+            // 3. Pull the ChangeRequest rows these approvals belong to, in one batch
+            var crIds = pendingApprovals.Select(p => p.CRID).Distinct().ToList();
+            var crLookup = GetChangeRequests(crIds);
+
+            // 4. Pull reference data in one batch each (Priority / Module / Division)
+            var priorityLookup = GetPriorities();
+            var moduleLookup = GetModules();
+            var divisionLookup = GetDivisions();
+
+            // 5. Resolve every UserName we'll need in one batch: approval assignees
+            // (Division Head etc.) AND each CR's requester (ChangeRequest.UserName).
+            var assigneeUserNames = pendingApprovals.Select(p => p.AssignedTo.ToString());
+            var requesterUserNames = crLookup.Values
+                .Select(cr => cr.UserName)
+                .Where(u => !string.IsNullOrWhiteSpace(u));
+
+            var allUserNames = assigneeUserNames.Union(requesterUserNames, StringComparer.OrdinalIgnoreCase).ToList();
+            var userLookup = GetUsers(allUserNames); // key: UserName (string)
 
             foreach (var approval in pendingApprovals)
             {
-                if (!emailLookup.TryGetValue(approval.AssignedTo, out var toEmail) || string.IsNullOrWhiteSpace(toEmail))
+                var assignedToUserName = approval.AssignedTo.ToString();
+
+                if (!userLookup.TryGetValue(assignedToUserName, out var assigneeUser) || string.IsNullOrWhiteSpace(assigneeUser.Email))
                 {
-                    Console.WriteLine($"No email found for AssignedTo UserId={approval.AssignedTo} (ApprovalID={approval.ApprovalID}). Skipping.");
+                    Console.WriteLine($"No email found for AssignedTo UserName={assignedToUserName} (ApprovalID={approval.ApprovalID}). Skipping.");
                     continue;
                 }
 
@@ -128,23 +162,44 @@ namespace VF_CR_Management_System.EmailService
                     continue;
                 }
 
-                // EmailRequest.Model is a plain int, not an arbitrary object, so we pass
-                // CRID through. If the Razor template needs more (CR title, division, etc.)
-                // it must look those up itself (e.g. via IChangeRequestService) using this CRID.
+                if (!crLookup.TryGetValue(approval.CRID, out var cr))
+                {
+                    Console.WriteLine($"No ChangeRequest row found for CRID={approval.CRID} (ApprovalID={approval.ApprovalID}). Skipping.");
+                    continue;
+                }
+
+                // Populate the ChangeRequest's own display-only properties directly,
+                // so the template can read Division/Module/Priority/RequestedBy
+                // straight off the model with no separate view-model class.
+                cr.Division = divisionLookup.TryGetValue(cr.DivisionID, out var divName) ? divName : "-";
+                cr.Module = moduleLookup.TryGetValue(cr.ModuleID, out var modName) ? modName : "-";
+                cr.Priority = priorityLookup.TryGetValue(cr.PriorityID, out var prioName) ? prioName : "-";
+
+                if (!string.IsNullOrWhiteSpace(cr.UserName) && userLookup.TryGetValue(cr.UserName, out var requesterUser))
+                {
+                    // "4537 - Dilusha Fernando"
+                    cr.RequestedBy = $"{cr.UserName} - {requesterUser.FullName}";
+                }
+                else
+                {
+                    cr.RequestedBy = cr.UserName ?? "-";
+                }
+
                 var request = new EmailRequest
                 {
-                    To = toEmail,
+                    To = assigneeUser.Email + ",dilushac@vallibelfinance.com",
                     Subject = "CR Management System | Pending Action Reminder",
                     TemplateName = templateName,
-                    Model = approval.CRID
+                    Model = approval.CRID,
+                    CrModel = cr // the ChangeRequest itself is the Razor model
                 };
 
                 try
                 {
                     await _emailService.SendAsync(request);
 
-                    // 4. Record it so this approval isn't re-emailed next run
-                    InsertEmailNotification(approval.CRID, approval.AssignedTo, approval.StepID, toEmail);
+                    // Record it so this approval isn't re-emailed next run
+                    InsertEmailNotification(approval.CRID, approval.AssignedTo, approval.StepID, assigneeUser.Email);
                 }
                 catch (Exception ex)
                 {
@@ -154,20 +209,161 @@ namespace VF_CR_Management_System.EmailService
         }
 
         /// <summary>
-        /// Looks up emails for a set of UserManagementRevamp.Users.Id values.
+        /// Handles Step 1 (Division Head) rejections: for every Approval row where
+        /// StepID = 1 and IsApproved = 0, sends the "DivisionHeadRejection" template
+        /// to the AssignedBy user (the person who assigned/raised the approval),
+        /// NOT the AssignedTo user (who is the one who rejected it).
         /// </summary>
-        private Dictionary<int, string> GetUserEmails(List<int> userIds)
+        public async Task SendRejectionNotification1()
         {
-            var result = new Dictionary<int, string>();
-            if (!userIds.Any()) return result;
+            var approvalQuery = @"
+                SELECT [ApprovalID]
+                      ,[CRID]
+                      ,[StepID]
+                      ,[AssignedBy]
+                      ,[AssignedTo]
+                      ,[AssignedDate]
+                      ,[TargetDate]
+                FROM [CRManagementDB].[dbo].[Approval]
+                WHERE [StepID] = @StepID
+                  AND [IsApproved] = 0";
 
-            // AssignedTo matches Users.UserName (not Users.Id) — UserName just happens
-            // to be stored as a numeric string (e.g. "4537"), which is why they look
-            // like IDs at a glance.
-            var userNames = userIds.Select(id => id.ToString()).ToList();
+            var approvalParams = new DynamicParameters();
+            approvalParams.Add("@StepID", DivisionHeadStepID);
+
+            var approvalTable = _connectionService.ReturnWithPara(approvalQuery, approvalParams);
+
+            Console.WriteLine($"[Rejection] Raw rows returned for StepID={DivisionHeadStepID}, IsApproved=0: {approvalTable.Rows.Count}");
+
+            var allRejected = approvalTable.AsEnumerable().Select(row => new PendingApprovalRow
+            {
+                ApprovalID = Convert.ToInt32(row["ApprovalID"]),
+                CRID = Convert.ToInt32(row["CRID"]),
+                StepID = Convert.ToInt32(row["StepID"]),
+                AssignedBy = row["AssignedBy"] == DBNull.Value ? 0 : Convert.ToInt32(row["AssignedBy"]),
+                AssignedTo = Convert.ToInt32(row["AssignedTo"]),
+                AssignedDate = row["AssignedDate"] == DBNull.Value ? (DateTime?)null : Convert.ToDateTime(row["AssignedDate"]),
+                TargetDate = row["TargetDate"] == DBNull.Value ? (DateTime?)null : Convert.ToDateTime(row["TargetDate"])
+            }).ToList();
+
+            foreach (var a in allRejected)
+                Console.WriteLine($"[Rejection] Found ApprovalID={a.ApprovalID}, CRID={a.CRID}, AssignedBy={a.AssignedBy}");
+
+            var rejectedApprovals = allRejected.Where(a => a.AssignedBy > 0).ToList();
+
+            Console.WriteLine($"[Rejection] Rows with AssignedBy > 0: {rejectedApprovals.Count}");
+
+            if (!rejectedApprovals.Any())
+            {
+                Console.WriteLine("No rejected Step 1 approvals found (or none have a valid AssignedBy).");
+                return;
+            }
+
+            var alreadyNotified = GetAlreadyNotified(rejectedApprovals.Select(p => p.CRID).Distinct().ToList());
+
+            foreach (var a in rejectedApprovals)
+            {
+                var isDup = alreadyNotified.Contains((a.CRID, a.StepID, a.AssignedBy));
+                Console.WriteLine($"[Rejection] ApprovalID={a.ApprovalID} already notified? {isDup}");
+            }
+
+            rejectedApprovals = rejectedApprovals
+                .Where(p => !alreadyNotified.Contains((p.CRID, p.StepID, p.AssignedBy)))
+                .ToList();
+
+            Console.WriteLine($"[Rejection] Rows remaining after dedup: {rejectedApprovals.Count}");
+
+            if (!rejectedApprovals.Any())
+            {
+                Console.WriteLine("All rejected Step 1 approvals already notified.");
+                return;
+            }
+
+            var crIds = rejectedApprovals.Select(p => p.CRID).Distinct().ToList();
+            var crLookup = GetChangeRequests(crIds);
+
+            var priorityLookup = GetPriorities();
+            var moduleLookup = GetModules();
+            var divisionLookup = GetDivisions();
+
+            var assignedByUserNames = rejectedApprovals.Select(p => p.AssignedBy.ToString());
+            var requesterUserNames = crLookup.Values
+                .Select(cr => cr.UserName)
+                .Where(u => !string.IsNullOrWhiteSpace(u));
+
+            var allUserNames = assignedByUserNames.Union(requesterUserNames, StringComparer.OrdinalIgnoreCase).ToList();
+            var userLookup = GetUsers(allUserNames);
+
+            Console.WriteLine($"[Rejection] UserNames queried: {string.Join(", ", allUserNames)}");
+            Console.WriteLine($"[Rejection] UserNames matched in Users table: {string.Join(", ", userLookup.Keys)}");
+
+            foreach (var approval in rejectedApprovals)
+            {
+                var assignedByUserName = approval.AssignedBy.ToString();
+
+                if (!userLookup.TryGetValue(assignedByUserName, out var assignedByUser) || string.IsNullOrWhiteSpace(assignedByUser.Email))
+                {
+                    Console.WriteLine($"[Rejection] No email found for AssignedBy UserName={assignedByUserName} (ApprovalID={approval.ApprovalID}). Skipping.");
+                    continue;
+                }
+
+                if (!crLookup.TryGetValue(approval.CRID, out var cr))
+                {
+                    Console.WriteLine($"[Rejection] No ChangeRequest row found for CRID={approval.CRID} (ApprovalID={approval.ApprovalID}). Skipping.");
+                    continue;
+                }
+
+                cr.Division = divisionLookup.TryGetValue(cr.DivisionID, out var divName) ? divName : "-";
+                cr.Module = moduleLookup.TryGetValue(cr.ModuleID, out var modName) ? modName : "-";
+                cr.Priority = priorityLookup.TryGetValue(cr.PriorityID, out var prioName) ? prioName : "-";
+
+                if (!string.IsNullOrWhiteSpace(cr.UserName) && userLookup.TryGetValue(cr.UserName, out var requesterUser))
+                {
+                    cr.RequestedBy = $"{cr.UserName} - {requesterUser.FullName}";
+                }
+                else
+                {
+                    cr.RequestedBy = cr.UserName ?? "-";
+                }
+
+                var request = new EmailRequest
+                {
+                    To = assignedByUser.Email + ",dilushac@vallibelfinance.com",
+                    Subject = "CR Management System | Division Head Rejection",
+                    TemplateName = DivisionHeadRejectionTemplate,
+                    Model = approval.CRID,
+                    CrModel = cr
+                };
+
+                Console.WriteLine($"[Rejection] Attempting to send to {assignedByUser.Email} for ApprovalID={approval.ApprovalID}");
+
+                try
+                {
+                    await _emailService.SendAsync(request);
+                    Console.WriteLine($"[Rejection] Email sent OK for ApprovalID={approval.ApprovalID}");
+
+                    InsertEmailNotification(approval.CRID, approval.AssignedBy, approval.StepID, assignedByUser.Email);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[Rejection] FAILED to send for ApprovalID={approval.ApprovalID}: {ex}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Looks up UserManagementRevamp.Users rows for a set of UserName values
+        /// (the numeric-looking login id referenced by Approval.AssignedTo and
+        /// ChangeRequest.UserName). Keyed by UserName (string) since that's
+        /// what both tables actually store, even though it looks like a numeric id.
+        /// </summary>
+        private Dictionary<string, UserInfo> GetUsers(List<string> userNames)
+        {
+            var result = new Dictionary<string, UserInfo>(StringComparer.OrdinalIgnoreCase);
+            if (!userNames.Any()) return result;
 
             var userQuery = @"
-                SELECT [UserName], [Email]
+                SELECT [UserName], [FirstName], [LastName], [Email]
                 FROM [UserManagementRevamp].[dbo].[Users]
                 WHERE [UserName] IN @UserNames
                   AND [IsActive] = 1";
@@ -180,10 +376,59 @@ namespace VF_CR_Management_System.EmailService
             foreach (DataRow row in usersTable.Rows)
             {
                 var userName = row["UserName"]?.ToString();
-                var email = row["Email"]?.ToString();
-                if (!string.IsNullOrEmpty(userName) && int.TryParse(userName, out var id) && !result.ContainsKey(id))
+                if (string.IsNullOrEmpty(userName) || result.ContainsKey(userName)) continue;
+
+                var firstName = row["FirstName"]?.ToString() ?? "";
+                var lastName = row["LastName"]?.ToString() ?? "";
+
+                result.Add(userName, new UserInfo
                 {
-                    result.Add(id, email);
+                    UserName = userName,
+                    FullName = $"{firstName} {lastName}".Trim(),
+                    Email = row["Email"]?.ToString()
+                });
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Pulls the ChangeRequest rows needed for a set of CRIDs, keyed by CRID.
+        /// Queries directly into the real ChangeRequest model. Only the columns
+        /// this reminder email needs are selected; every other ChangeRequest
+        /// property (Summary, Attachments, etc.) is left at its default.
+        /// </summary>
+        private Dictionary<int, ChangeRequest> GetChangeRequests(List<int> crIds)
+        {
+            var result = new Dictionary<int, ChangeRequest>();
+            if (!crIds.Any()) return result;
+
+            // NOTE: the actual table column is [RequesterUserName], not [UserName].
+            // The C# ChangeRequest model's property is called UserName, so we alias
+            // the column here to match it for Dapper's mapping.
+            var query = @"
+                SELECT [CRID]
+                      ,[CRNumber]
+                      ,[ChangeTitle]
+                      ,[DivisionID]
+                      ,[ModuleID]
+                      ,[PriorityID]
+                      ,[RequestedDate]
+                      ,[RequesterUserName] AS [UserName]
+                FROM [CRManagementDB].[dbo].[ChangeRequest]
+                WHERE [CRID] IN @CRIds
+                  AND [Active] = 1";
+
+            var queryParams = new DynamicParameters();
+            queryParams.Add("@CRIds", crIds);
+
+            var rows = _connectionService.Query<ChangeRequest>(query, queryParams);
+
+            foreach (var cr in rows)
+            {
+                if (!result.ContainsKey(cr.CRID))
+                {
+                    result.Add(cr.CRID, cr);
                 }
             }
 
@@ -191,11 +436,90 @@ namespace VF_CR_Management_System.EmailService
         }
 
         /// <summary>
-        /// Returns the set of (CRID, StepID, AssignedTo-as-EmpNo) combinations already
-        /// present in EmailNotification, so SendReminder1 doesn't re-send duplicates.
-        /// NOTE: EmailNotification.EmpNo is assumed to store the same Users.Id value as
-        /// Approval.AssignedTo. Adjust the column mapping if EmpNo actually means
-        /// something else in your schema.
+        /// Loads all active Priority rows, keyed by PriorityID.
+        /// Small reference table — fine to load in full each run.
+        /// </summary>
+        private Dictionary<int, string> GetPriorities()
+        {
+            var result = new Dictionary<int, string>();
+
+            var query = @"
+                SELECT [PriorityID], [PriorityName]
+                FROM [CRManagementDB].[dbo].[Priority]
+                WHERE [Active] = 1";
+
+            var table = _connectionService.ReturnWithPara(query, new DynamicParameters());
+
+            foreach (DataRow row in table.Rows)
+            {
+                var id = Convert.ToInt32(row["PriorityID"]);
+                if (!result.ContainsKey(id))
+                {
+                    result.Add(id, row["PriorityName"]?.ToString());
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Loads all active Module rows, keyed by ModuleID.
+        /// </summary>
+        private Dictionary<int, string> GetModules()
+        {
+            var result = new Dictionary<int, string>();
+
+            var query = @"
+                SELECT [ModuleID], [ModuleName]
+                FROM [CRManagementDB].[dbo].[Module]
+                WHERE [Active] = 1";
+
+            var table = _connectionService.ReturnWithPara(query, new DynamicParameters());
+
+            foreach (DataRow row in table.Rows)
+            {
+                var id = Convert.ToInt32(row["ModuleID"]);
+                if (!result.ContainsKey(id))
+                {
+                    result.Add(id, row["ModuleName"]?.ToString());
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Loads all active Division rows, keyed by DivisionID.
+        /// </summary>
+        private Dictionary<int, string> GetDivisions()
+        {
+            var result = new Dictionary<int, string>();
+
+            var query = @"
+                SELECT [DivisionID], [DivisionName]
+                FROM [CRManagementDB].[dbo].[Division]
+                WHERE [Active] = 1";
+
+            var table = _connectionService.ReturnWithPara(query, new DynamicParameters());
+
+            foreach (DataRow row in table.Rows)
+            {
+                var id = Convert.ToInt32(row["DivisionID"]);
+                if (!result.ContainsKey(id))
+                {
+                    result.Add(id, row["DivisionName"]?.ToString());
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Returns the set of (CRID, StepID, EmpNo) combinations already
+        /// present in EmailNotification, so SendReminder1 / SendRejectionNotification1
+        /// don't re-send duplicates. EmpNo stores whichever UserName the
+        /// notification was actually sent to (AssignedTo for reminders,
+        /// AssignedBy for rejections).
         /// </summary>
         private HashSet<(int CRID, int StepID, int AssignedTo)> GetAlreadyNotified(List<int> crIds)
         {
@@ -226,7 +550,7 @@ namespace VF_CR_Management_System.EmailService
         }
 
         /// <summary>
-        /// Logs the sent reminder into EmailNotification so a later run of this
+        /// Logs the sent notification into EmailNotification so a later run of this
         /// scheduled task doesn't email the same person for the same CR/step again.
         /// </summary>
         private void InsertEmailNotification(int crId, int empNo, int stepId, string emailTo)
