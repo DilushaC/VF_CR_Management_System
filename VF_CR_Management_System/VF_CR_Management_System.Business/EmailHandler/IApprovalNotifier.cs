@@ -11,5 +11,6 @@ namespace VF_CR_Management_System.Business.EmailHandler
         Task NotifyDivisionHeadApprovalAssignedAsync(int crId, int approvalId, int assignedToUserId);
         Task NotifyAssessmentAssignedAsync(int crId, int approvalId, int assignedToUserId);
         Task NotifyTesterAssignedAsync(int crId, int approvalId, int assignedToUserId);
+        Task NotifySecurityAssignedAsync(int crId, int approvalId, int assignedToUserId);
     }
 }

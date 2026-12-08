@@ -2954,13 +2954,19 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             var existsTable = _connectionService.ReturnWithPara(existsSql, existsParams);
             bool securityRowExists = existsTable != null && existsTable.Rows.Count > 0;
 
+            // Changed: capture the Security Approval row's ApprovalID either way —
+            // from SCOPE_IDENTITY() on a fresh insert, or from the existing row if
+            // one is already pending for this officer — so we can notify them below.
+            int securityApprovalId;
+
             if (!securityRowExists)
             {
                 const string insertSql = @"
                     INSERT INTO Approval
                         (CRID, StepID, AssignedBy, AssignedTo, AssignedDate, Active)
                     VALUES
-                        (@CRID, @StepID, @AssignedBy, @AssignedTo, @AssignedDate, @Active)";
+                        (@CRID, @StepID, @AssignedBy, @AssignedTo, @AssignedDate, @Active);
+                    SELECT CAST(SCOPE_IDENTITY() AS INT);";
 
                 var insertParams = new DynamicParameters();
                 insertParams.Add("@CRID", crId);
@@ -2970,9 +2976,17 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 insertParams.Add("@AssignedDate", DateTime.Now);
                 insertParams.Add("@Active", true);
 
-                int insertRows = await Task.Run(() => _connectionService.ExecuteWithPara(insertSql, insertParams));
-                if (insertRows <= 0)
+                var insertResult = await Task.Run(() => _connectionService.ExecuteScalar(insertSql, insertParams));
+                securityApprovalId = insertResult != null && insertResult != DBNull.Value ? Convert.ToInt32(insertResult) : 0;
+
+                if (securityApprovalId <= 0)
                     throw new InvalidOperationException("The Security approval row could not be created.");
+            }
+            else
+            {
+                // A pending Security row for this officer already exists — reuse its
+                // ApprovalID so we can still notify (e.g. a prior send attempt failed).
+                securityApprovalId = Convert.ToInt32(existsTable.Rows[0]["ApprovalID"]);
             }
 
             // ---- 5. Close the logged-in user's Developer Documentation row as accepted ----
@@ -3003,6 +3017,14 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             int statusRows = await Task.Run(() => _connectionService.ExecuteWithPara(updateStatusSql, statusParams));
 
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "AcceptDevAssessment");
+
+            if (statusRows > 0 && securityApprovalId > 0 && int.TryParse(securityOfficerId, out var securityOfficerUserId))
+            {
+                // Best-effort notification; NotifySecurityAssignedAsync swallows its own
+                // exceptions so a mail failure can never fail the accept-assessment action.
+                await _approvalNotifier.NotifySecurityAssignedAsync(crId, securityApprovalId, securityOfficerUserId);
+            }
+
             return statusRows > 0;
         }
         public async Task<bool> ReturnDevAssessment(int crId, string empNo)

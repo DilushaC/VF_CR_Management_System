@@ -1,0 +1,195 @@
+﻿@model VF_CR_Management_System.Data.Models.ChangeRequest
+<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <title>CRMS - Developer Documentation Review Required</title>
+</head>
+
+<body style="margin:0;padding:20px 10px;background-color:#f5eeee;font-family:Arial,Helvetica,sans-serif;color:#2b1a1d;">
+
+    <table width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f5eeee;">
+        <tr>
+            <td align="center">
+
+                <table width="650" cellpadding="0" cellspacing="0" border="0"
+                       style="width:100%;max-width:650px;background:#ffffff;border-radius:10px;overflow:hidden;">
+
+                    <!-- HEADER -->
+                    <tr>
+                        <td align="center" bgcolor="#4a0c19"
+                            style="background-image:linear-gradient(135deg,#2e060f,#5c1020 55%,#9a3a50);padding:38px 30px 42px;color:#ffffff;">
+
+                            <table width="100%" cellpadding="0" cellspacing="0">
+                                <tr>
+                                    <td align="left" style="font-size:17px;font-weight:bold;letter-spacing:2px;color:#ffffff;">
+                                        CRMS
+                                    </td>
+                                    <td align="right" style="font-size:10px;letter-spacing:1px;color:#f2dfe3;">
+                                        CHANGE REQUEST MANAGEMENT SYSTEM
+                                    </td>
+                                </tr>
+                            </table>
+
+                            <table width="100%" cellpadding="0" cellspacing="0">
+                                <tr>
+                                    <td align="center" style="padding-top:22px;">
+
+                                        <div style="font-size:43px;line-height:1.3;">&#128221;</div>
+
+                                        <h1 style="font-size:29px;line-height:1.3;letter-spacing:2px;color:#ffffff;margin:10px 0 8px;font-weight:900;">
+                                            REVIEW <span style="color:#f0b24a;">REQUIRED</span>
+                                        </h1>
+
+                                        <p style="font-size:14px;color:#f5e6e9;margin:0;line-height:1.6;">
+                                            Developer documentation has been submitted for your review.
+                                        </p>
+
+                                    </td>
+                                </tr>
+                            </table>
+
+                        </td>
+                    </tr>
+
+                    <!-- MAIN CONTENT -->
+                    <tr>
+                        <td style="padding:27px 25px 25px;">
+
+                            <!-- STATUS BADGE -->
+                            <table cellpadding="0" cellspacing="0" border="0">
+                                <tr>
+                                    <td style="background-color:#fff0d8;color:#a9680b;padding:9px 16px;border-radius:20px;font-size:11px;font-weight:bold;letter-spacing:.5px;border:1px solid #f3d39e;">
+                                        &#9679; PENDING DIVISION HEAD REVIEW
+                                    </td>
+                                </tr>
+                            </table>
+
+                            <p style="font-size:14px;color:#33272a;line-height:1.7;margin:23px 0 12px;">
+                                Dear <strong>Division Head</strong>,
+                            </p>
+
+                            <p style="font-size:14px;color:#66575a;line-height:1.8;margin:0 0 22px;">
+                                The developer has completed and submitted the required documentation
+                                for the following Change Request. Your review and approval are now
+                                required before proceeding to the next stage of the workflow.
+                                Please review the submitted developer documentation and take the
+                                necessary action through the CR Management System.
+                            </p>
+
+                            <!-- DETAILS TITLE -->
+                            <h3 style="font-size:16px;color:#5c1020;margin:0 0 12px;">
+                                CHANGE REQUEST DETAILS
+                            </h3>
+
+                            <!-- DETAILS TABLE -->
+                            <table width="100%" cellpadding="0" cellspacing="0" border="0"
+                                   style="border-collapse:collapse;border:1px solid #eadcdc;">
+
+                                <tr style="background-color:#fbf5f5;" bgcolor="#fbf5f5">
+                                    <th align="left" width="38%" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;">CR Number</th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">@Model.CRNumber</td>
+                                </tr>
+
+                                <tr>
+                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;background:#ffffff;">Change Title</th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">@Model.ChangeTitle</td>
+                                </tr>
+
+                                <tr style="background-color:#fbf5f5;" bgcolor="#fbf5f5">
+                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;">Requested By</th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">@Model.RequestedBy</td>
+                                </tr>
+
+                                <tr>
+                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;background:#ffffff;">Division</th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">@Model.Division</td>
+                                </tr>
+
+                                <tr style="background-color:#fbf5f5;" bgcolor="#fbf5f5">
+                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;">Module</th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">@Model.Module</td>
+                                </tr>
+
+                                <tr>
+                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;background:#ffffff;">Priority</th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">@Model.Priority</td>
+                                </tr>
+
+                                <tr style="background-color:#fbf5f5;" bgcolor="#fbf5f5">
+                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;">Requested Date</th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">@Model.RequestedDate.ToString("dd MMM yyyy")</td>
+                                </tr>
+
+                            </table>
+
+                            <!-- ACTION REQUIRED -->
+                            <table width="100%" cellpadding="0" cellspacing="0" border="0"
+                                   style="margin-top:25px;background-color:#fff8e9;border-left:4px solid #f0b24a;">
+
+                                <tr>
+                                    <td style="padding:17px 18px;">
+
+                                        <p style="font-size:11px;color:#a47725;font-weight:bold;letter-spacing:1px;margin:0 0 7px;">
+                                            ACTION REQUIRED
+                                        </p>
+
+                                        <p style="font-size:17px;color:#5c1020;font-weight:bold;margin:0;">
+                                            Developer Documentation Review
+                                        </p>
+
+                                        <p style="font-size:13px;color:#766367;line-height:1.7;margin:8px 0 0;">
+                                            Please review the developer's submitted documentation and
+                                            assess the proposed technical approach. Once reviewed,
+                                            approve or reject the Change Request through the CR
+                                            Management System to proceed with the workflow.
+                                        </p>
+
+                                    </td>
+                                </tr>
+                            </table>
+
+                            <!-- BUTTON -->
+                            <table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:28px;">
+                                <tr>
+                                    <td align="center">
+
+                                        <a href="#"
+                                           style="display:inline-block;background-color:#5c1020;color:#ffffff;text-decoration:none;padding:14px 28px;border-radius:6px;font-size:13px;font-weight:bold;border-bottom:3px solid #f0b24a;">
+                                            REVIEW DEVELOPER DOCUMENTATION &nbsp; &#8594;
+                                        </a>
+
+                                    </td>
+                                </tr>
+                            </table>
+
+                            <p style="font-size:13px;color:#766367;line-height:1.7;margin:27px 0 0;">
+                                Regards,<br>
+                                <strong style="color:#5c1020;">CR Management System</strong>
+                            </p>
+
+                        </td>
+                    </tr>
+
+                    <!-- FOOTER -->
+                    <tr>
+                        <td style="background-color:#fbf5f5;border-top:1px solid #eadcdc;padding:20px 25px;text-align:center;" bgcolor="#fbf5f5">
+
+                            <p style="font-size:11px;color:#927e82;line-height:1.6;margin:0;">
+                                This is an automated notification from the Change Request Management System (CRMS).<br>
+                                Please do not reply to this email.
+                            </p>
+
+                        </td>
+                    </tr>
+
+                </table>
+
+            </td>
+        </tr>
+    </table>
+
+</body>
+</html>
