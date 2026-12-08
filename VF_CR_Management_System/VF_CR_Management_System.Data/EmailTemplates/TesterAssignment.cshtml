@@ -1,65 +1,48 @@
 ﻿@model VF_CR_Management_System.Data.Models.ChangeRequest
+
 <!DOCTYPE html>
-<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <title>CRMS - Testing Assigned</title>
-    <!--[if mso]>
-    <noscript>
-    <xml>
-    <o:OfficeDocumentSettings>
-    <o:PixelsPerInch>96</o:PixelsPerInch>
-    </o:OfficeDocumentSettings>
-    </xml>
-    </noscript>
-    <![endif]-->
 </head>
 
-<body style="margin:0; padding:25px 12px; background-color:#f3eeee; font-family:Arial,Helvetica,sans-serif; color:#302126;">
+<body style="margin:0;padding:20px 10px;background-color:#f5eeee;font-family:Arial,Helvetica,sans-serif;color:#2b1a1d;">
 
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+    <table width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f5eeee;">
         <tr>
             <td align="center">
 
-                <table role="presentation" width="650" cellpadding="0" cellspacing="0" border="0"
-                       style="width:100%; max-width:650px; background:#ffffff; border:1px solid #eadcdc; border-radius:12px; overflow:hidden;">
-
-                    <!-- GOLD TOP LINE -->
-                    <tr>
-                        <td height="5" style="background:#f0b24a; font-size:0; line-height:0;">&nbsp;</td>
-                    </tr>
+                <table width="650" cellpadding="0" cellspacing="0" border="0"
+                       style="width:100%;max-width:650px;background:#ffffff;border-radius:10px;overflow:hidden;">
 
                     <!-- HEADER -->
                     <tr>
-                        <td style="background-color:#3f0a15; background-image:linear-gradient(135deg,#310711,#5c1020 60%,#8a3a4a); padding:30px 32px;">
+                        <td bgcolor="#5c1020"
+                            style="background-color:#5c1020;background-image:linear-gradient(120deg,#350914,#5c1020 65%,#821e36);padding:22px 25px 32px;">
 
-                            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                            <table width="100%" cellpadding="0" cellspacing="0" border="0">
                                 <tr>
-                                    <td>
-                                        <div style="font-size:25px; font-weight:bold; letter-spacing:2px; color:#ffffff;">CRMS</div>
-                                        <div style="font-size:10px; letter-spacing:1.5px; color:#e8cbd0; margin-top:5px;">
-                                            CHANGE REQUEST MANAGEMENT SYSTEM
-                                        </div>
+                                    <td align="left" style="font-size:17px;font-weight:bold;letter-spacing:2px;color:#ffffff;">
+                                        CRMS
                                     </td>
-                                    <td align="right" valign="top">
-                                        <span style="display:inline-block; padding:7px 12px; border:1px solid #c49b62; border-radius:20px; color:#f5d9a5; font-size:10px; font-weight:bold; letter-spacing:1px;">
-                                            QA UPDATE
-                                        </span>
+                                    <td align="right" style="font-size:10px;letter-spacing:1px;color:#f2dfe3;">
+                                        CHANGE REQUEST MANAGEMENT SYSTEM
                                     </td>
                                 </tr>
                             </table>
 
-                            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:30px;">
+                            <table width="100%" cellpadding="0" cellspacing="0" border="0">
                                 <tr>
-                                    <td style="font-size:11px; color:#f0b24a; font-weight:bold; letter-spacing:2px;">
-                                        QUALITY ASSURANCE
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td style="font-size:29px; line-height:1.25; color:#ffffff; font-weight:bold; padding-top:8px;">
-                                        Testing Assigned
+                                    <td align="center" style="padding-top:22px;">
+
+                                        <div style="font-size:43px;line-height:1.3;">&#128203;</div>
+
+                                        <h1 style="font-size:29px;letter-spacing:2px;color:#ffffff;margin:10px 0 8px;font-weight:900;">
+                                            READY FOR <span style="color:#f0b24a;">TESTING</span>
+                                        </h1>
+
                                     </td>
                                 </tr>
                             </table>
@@ -67,81 +50,150 @@
                         </td>
                     </tr>
 
-                    <!-- EMAIL CONTENT -->
+                    <!-- MAIN CONTENT -->
                     <tr>
-                        <td style="padding:18px 30px 30px;">
+                        <td style="padding:27px 25px 25px;">
 
-                            <p style="font-size:14px; line-height:1.7; margin:0 0 14px;">
+                            <!-- STATUS BADGE -->
+                            <table cellpadding="0" cellspacing="0" border="0">
+                                <tr>
+                                    <td style="background-color:#19834b;color:#ffffff;padding:9px 16px;border-radius:20px;font-size:11px;font-weight:bold;letter-spacing:.5px;">
+                                        &#10003; ASSIGNED FOR QA TESTING
+                                    </td>
+                                </tr>
+                            </table>
+
+                            <p style="font-size:14px;color:#33272a;line-height:1.7;margin:23px 0 12px;">
                                 Dear <strong>Tester</strong>,
                             </p>
 
-                            <p style="font-size:14px; line-height:1.8; color:#66545a; margin:0 0 25px;">
-                                A Change Request has been assigned to you for QA testing. Please review the request and complete the required testing. Once testing is completed, kindly update the testing results in the system.
+                            <p style="font-size:14px;color:#66575a;line-height:1.8;margin:0 0 22px;">
+                                A Change Request has been assigned to you for Quality Assurance (QA) testing.
+                                Please review the change request details below and carry out the required testing.
+                                Once testing is completed, kindly update the testing results and relevant observations
+                                in the CR Management System.
                             </p>
 
+                            <!-- DETAILS TITLE -->
+                            <h3 style="font-size:16px;color:#5c1020;margin:0 0 12px;">
+                                CHANGE REQUEST DETAILS
+                            </h3>
+
                             <!-- DETAILS TABLE -->
-                            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse; border:1px solid #eadcdc;">
+                            <table width="100%" cellpadding="0" cellspacing="0" border="0"
+                                   style="border-collapse:collapse;border:1px solid #eadcdc;">
 
-                                <tr>
-                                    <td width="38%" style="padding:11px 13px; background:#fbf5f5; border:1px solid #eadcdc; font-size:12px; font-weight:bold; color:#68434c;">CR Number</td>
-                                    <td style="padding:11px 13px; border:1px solid #eadcdc; font-size:13px; font-weight:bold; color:#5c1020;">@Model.CRNumber</td>
+                                <tr style="background-color:#fbf5f5;">
+                                    <th align="left" width="38%"
+                                        style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;">
+                                        CR Number
+                                    </th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">
+                                        @Model.CRNumber
+                                    </td>
                                 </tr>
 
                                 <tr>
-                                    <td style="padding:11px 13px; background:#fbf5f5; border:1px solid #eadcdc; font-size:12px; font-weight:bold; color:#68434c;">Change Title</td>
-                                    <td style="padding:11px 13px; border:1px solid #eadcdc; font-size:13px; color:#302126;">@Model.ChangeTitle</td>
+                                    <th align="left"
+                                        style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;background:#ffffff;">
+                                        Change Title
+                                    </th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">
+                                        @Model.ChangeTitle
+                                    </td>
+                                </tr>
+
+                                <tr style="background-color:#fbf5f5;">
+                                    <th align="left"
+                                        style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;">
+                                        Division
+                                    </th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">
+                                        @Model.Division
+                                    </td>
                                 </tr>
 
                                 <tr>
-                                    <td style="padding:11px 13px; background:#fbf5f5; border:1px solid #eadcdc; font-size:12px; font-weight:bold; color:#68434c;">Division</td>
-                                    <td style="padding:11px 13px; border:1px solid #eadcdc; font-size:13px; color:#302126;">@Model.Division</td>
+                                    <th align="left"
+                                        style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;background:#ffffff;">
+                                        Module
+                                    </th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">
+                                        @Model.Module
+                                    </td>
+                                </tr>
+
+                                <tr style="background-color:#fbf5f5;">
+                                    <th align="left"
+                                        style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;">
+                                        Priority
+                                    </th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">
+                                        @Model.Priority
+                                    </td>
                                 </tr>
 
                                 <tr>
-                                    <td style="padding:11px 13px; background:#fbf5f5; border:1px solid #eadcdc; font-size:12px; font-weight:bold; color:#68434c;">Module</td>
-                                    <td style="padding:11px 13px; border:1px solid #eadcdc; font-size:13px; color:#302126;">@Model.Module</td>
+                                    <th align="left"
+                                        style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;background:#ffffff;">
+                                        Requested Date
+                                    </th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">
+                                        @Model.RequestedDate.ToString("dd MMM yyyy")
+                                    </td>
                                 </tr>
 
-                                <tr>
-                                    <td style="padding:11px 13px; background:#fbf5f5; border:1px solid #eadcdc; font-size:12px; font-weight:bold; color:#68434c;">Priority</td>
-                                    <td style="padding:11px 13px; border:1px solid #eadcdc; font-size:13px; color:#302126;">@Model.Priority</td>
-                                </tr>
-
-                                <tr>
-                                    <td style="padding:11px 13px; background:#fbf5f5; border:1px solid #eadcdc; font-size:12px; font-weight:bold; color:#68434c;">Requested Date</td>
-                                    <td style="padding:11px 13px; border:1px solid #eadcdc; font-size:13px; color:#302126;">@Model.RequestedDate.ToString("dd MMM yyyy")</td>
-                                </tr>
-
-                                <tr>
-                                    <td style="padding:11px 13px; background:#fbf5f5; border:1px solid #eadcdc; font-size:12px; font-weight:bold; color:#68434c;">Requested By</td>
-                                    <td style="padding:11px 13px; border:1px solid #eadcdc; font-size:13px; color:#302126;">@Model.RequestedBy</td>
+                                <tr style="background-color:#fbf5f5;">
+                                    <th align="left"
+                                        style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;">
+                                        Requested By
+                                    </th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">
+                                        @Model.RequestedBy
+                                    </td>
                                 </tr>
 
                             </table>
 
-                            <!-- CTA BUTTON -->
-                            <table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:28px auto 25px;">
-                                <tr>
-                                    <td align="center">
+                            <!-- NEXT STEP -->
+                            <table width="100%" cellpadding="0" cellspacing="0" border="0"
+                                   style="margin-top:25px;background-color:#fff8e9;border-left:4px solid #f0b24a;">
 
-                                        <!--[if mso]>
-                                        <v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="#" style="height:48px;v-text-anchor:middle;width:230px;" arcsize="12%" strokecolor="#f0b24a" strokeweight="4px" fillcolor="#5c1020">
-                                        <w:anchorlock/>
-                                        <center style="color:#ffffff;font-family:Arial,sans-serif;font-size:12px;font-weight:bold;">OPEN CR MANAGEMENT SYSTEM &#8594;</center>
-                                        </v:roundrect>
-                                        <![endif]-->
-                                        <!--[if !mso]><!-->
-                                        <a href="#" target="_blank"
-                                           style="display:inline-block; background-color:#5c1020; color:#ffffff; text-decoration:none; padding:14px 28px; border-radius:6px; font-size:12px; font-weight:bold; letter-spacing:.5px; border-bottom:4px solid #f0b24a;">
-                                            OPEN CR MANAGEMENT SYSTEM &nbsp; &#8594;
-                                        </a>
-                                        <!--<![endif]-->
+                                <tr>
+                                    <td style="padding:17px 18px;">
+
+                                        <p style="font-size:11px;color:#a47725;font-weight:bold;letter-spacing:1px;margin:0 0 7px;">
+                                            NEXT STEP
+                                        </p>
+
+                                        <p style="font-size:17px;color:#5c1020;font-weight:bold;margin:0;">
+                                            Complete QA Testing
+                                        </p>
+
+                                        <p style="font-size:13px;color:#766367;line-height:1.7;margin:8px 0 0;">
+                                            Perform the required testing, document the results and update the testing
+                                            status in the CR Management System.
+                                        </p>
 
                                     </td>
                                 </tr>
                             </table>
 
-                            <p style="font-size:13px; line-height:1.7; color:#6f5b60; margin:0;">
+                            <!-- BUTTON -->
+                            <table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:28px;">
+                                <tr>
+                                    <td align="center">
+
+                                        <a href="[CRMS URL]" target="_blank"
+                                           style="display:inline-block;background-color:#5c1020;color:#ffffff;text-decoration:none;padding:14px 28px;border-radius:6px;font-size:13px;font-weight:bold;border-bottom:3px solid #f0b24a;">
+                                            OPEN CR MANAGEMENT SYSTEM &nbsp; &#8594;
+                                        </a>
+
+                                    </td>
+                                </tr>
+                            </table>
+
+                            <p style="font-size:13px;color:#766367;line-height:1.7;margin:27px 0 0;">
                                 Regards,<br>
                                 <strong style="color:#5c1020;">CR Management System</strong>
                             </p>
@@ -151,9 +203,10 @@
 
                     <!-- FOOTER -->
                     <tr>
-                        <td style="background-color:#fbf5f5;border-top:1px solid #eadcdc;padding:20px 25px;text-align:center;" bgcolor="#fbf5f5">
+                        <td bgcolor="#fbf5f5"
+                            style="background-color:#fbf5f5;border-top:1px solid #eadcdc;padding:20px 25px;text-align:center;">
 
-                            <p style="font-size:11px;color:#927e82;line-height:1.6;margin:0;font-family:Arial,Helvetica,sans-serif;">
+                            <p style="font-size:11px;color:#927e82;line-height:1.6;margin:0;">
                                 This is an automated notification from the Change Request Management System (CRMS).<br>
                                 Please do not reply to this email.
                             </p>
@@ -162,6 +215,7 @@
                     </tr>
 
                 </table>
+
             </td>
         </tr>
     </table>

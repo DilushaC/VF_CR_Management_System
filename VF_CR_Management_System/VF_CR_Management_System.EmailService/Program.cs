@@ -1,7 +1,7 @@
-﻿using Microsoft.AspNetCore.Http;
+﻿
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using System.Security.Principal;
 using VF_CR_Management_System.Business.Authentication;
 using VF_CR_Management_System.Business.ChangeRequestHandler;
 using VF_CR_Management_System.Business.ConnectionHandler;
@@ -11,9 +11,7 @@ using VF_CR_Management_System.Business.MastersHandler;
 using VF_CR_Management_System.Business.ModuleHandler;
 using VF_CR_Management_System.Business.UserHandler;
 using VF_CR_Management_System.Business.VendorHandler;
-//using VF_CR_Management_System.Bussiness.DocumentTypeHandler;
 using VF_CR_Management_System.Data.Context;
-using VF_CR_Management_System.Data.Models;
 
 namespace VF_CR_Management_System.EmailService
 {
@@ -21,16 +19,21 @@ namespace VF_CR_Management_System.EmailService
     {
         public static async Task Main(string[] args)
         {
-
             Console.WriteLine("Welcome to CR Management System Mail Service!");
 
             try
             {
+                // ---------------------------------------
+                // 1. Configuration
+                // ---------------------------------------
+
+                string baseDirectory = AppContext.BaseDirectory;
+
                 Console.WriteLine("Application Base Directory:");
-                Console.WriteLine(AppContext.BaseDirectory);
+                Console.WriteLine(baseDirectory);
 
                 string configPath = Path.Combine(
-                    AppContext.BaseDirectory,
+                    baseDirectory,
                     "appsettings.json"
                 );
 
@@ -39,10 +42,8 @@ namespace VF_CR_Management_System.EmailService
 
                 if (!File.Exists(configPath))
                 {
-                    Console.WriteLine("appsettings.json DOES NOT EXIST!");
-
                     throw new FileNotFoundException(
-                        "Configuration file missing.",
+                        "appsettings.json does not exist.",
                         configPath
                     );
                 }
@@ -50,9 +51,17 @@ namespace VF_CR_Management_System.EmailService
                 Console.WriteLine("appsettings.json FOUND!");
 
                 IConfiguration config = new ConfigurationBuilder()
-                    .SetBasePath(AppContext.BaseDirectory)
-                    .AddJsonFile("appsettings.json", optional: false, reloadOnChange: true)
+                    .SetBasePath(baseDirectory)
+                    .AddJsonFile(
+                        "appsettings.json",
+                        optional: false,
+                        reloadOnChange: true
+                    )
                     .Build();
+
+                // ---------------------------------------
+                // 2. Dependency Injection
+                // ---------------------------------------
 
                 var services = new ServiceCollection();
 
@@ -70,8 +79,10 @@ namespace VF_CR_Management_System.EmailService
                 services.AddScoped<IVendorService, VendorService>();
                 services.AddScoped<IMastersService, MastersService>();
 
-                services.AddScoped<IEmailService,
-                    VF_CR_Management_System.Business.EmailHandler.EmailService>();
+                services.AddScoped<
+                    IEmailService,
+                    VF_CR_Management_System.Business.EmailHandler.EmailService
+                >();
 
                 services.AddScoped<IEmailTemplateRenderer, EmailTemplateRenderer>();
 
@@ -81,28 +92,77 @@ namespace VF_CR_Management_System.EmailService
 
                 Console.WriteLine("Service Provider created.");
 
+                // ---------------------------------------
+                // 3. Resolve Email Service
+                // ---------------------------------------
+
                 using var scope = serviceProvider.CreateScope();
 
-                var emailService = scope.ServiceProvider.GetRequiredService<CREmailService>();
+                var emailService = scope.ServiceProvider
+                    .GetRequiredService<CREmailService>();
 
                 Console.WriteLine("CREmailService resolved.");
 
-                await emailService.SendReminder1();
+                // ---------------------------------------
+                // 4. Execute Email Processes
+                // ---------------------------------------
 
-                Console.WriteLine("SendReminder1 completed.");
+                await RunJobAsync(
+                    "Reminder Notification",
+                    emailService.SendReminder1
+                );
 
-                await emailService.SendRejectionNotification1();
+                await RunJobAsync(
+                    "Division Head Rejection Notification",
+                    emailService.SendRejectionNotification1
+                );
 
-                Console.WriteLine("SendRejectionNotification1 completed.");
+                // IMPORTANT: IS Officer Rejection Email
+                await RunJobAsync(
+                    "IS Officer Rejection Notification",
+                    emailService.SendISSecurityRejectionNotification
+                );
+
+                Console.WriteLine();
+                Console.WriteLine("All email processes completed.");
             }
             catch (Exception ex)
             {
-                Console.WriteLine("ERROR:");
+                Console.WriteLine();
+                Console.WriteLine("APPLICATION ERROR:");
                 Console.WriteLine(ex.ToString());
             }
 
+            Console.WriteLine();
             Console.WriteLine("Press ENTER to exit...");
             Console.ReadLine();
+        }
+
+        // ---------------------------------------
+        // Execute each email process independently
+        // ---------------------------------------
+
+        private static async Task RunJobAsync(
+            string jobName,
+            Func<Task> job
+        )
+        {
+            Console.WriteLine();
+            Console.WriteLine("------------------------------------------");
+            Console.WriteLine($"Starting: {jobName}");
+            Console.WriteLine("------------------------------------------");
+
+            try
+            {
+                await job();
+
+                Console.WriteLine($"{jobName} completed.");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"{jobName} FAILED!");
+                Console.WriteLine(ex.ToString());
+            }
         }
     }
 }
