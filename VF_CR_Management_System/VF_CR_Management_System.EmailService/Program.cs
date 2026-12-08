@@ -26,8 +26,6 @@ namespace VF_CR_Management_System.EmailService
 
             try
             {
-                var builder = new ConfigurationBuilder();
-
                 Console.WriteLine("Application Base Directory:");
                 Console.WriteLine(AppContext.BaseDirectory);
 
@@ -56,8 +54,6 @@ namespace VF_CR_Management_System.EmailService
                     .AddJsonFile("appsettings.json", optional: false, reloadOnChange: true)
                     .Build();
 
-                //IConfiguration config = builder.Build();
-
                 var services = new ServiceCollection();
 
                 services.AddSingleton<IHttpContextAccessor, HttpContextAccessor>();
@@ -78,6 +74,7 @@ namespace VF_CR_Management_System.EmailService
                     VF_CR_Management_System.Business.EmailHandler.EmailService>();
 
                 services.AddScoped<IEmailTemplateRenderer, EmailTemplateRenderer>();
+
                 services.AddScoped<CREmailService>();
 
                 using var serviceProvider = services.BuildServiceProvider();
@@ -109,4 +106,3 @@ namespace VF_CR_Management_System.EmailService
         }
     }
 }
-

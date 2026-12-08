@@ -1,7 +1,9 @@
 ﻿using VF_CR_Management_System.Business.EmailHandler;
+using Microsoft.CodeAnalysis;
 using RazorLight;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
@@ -56,12 +58,42 @@ namespace VF_CR_Management_System.Business.EmailHandler
                     .UseFileSystemProject(templateRoot)
                     .UseMemoryCachingProvider()
                     .EnableDebugMode()
+                    .AddMetadataReferences(GetMetadataReferences().ToArray())
                     .Build();
             }
             catch (Exception ex)
             {
                 throw new InvalidOperationException("Failed to initialize RazorLight engine", ex);
             }
+        }
+
+        private static List<MetadataReference> GetMetadataReferences()
+        {
+            var references = new List<MetadataReference>();
+
+            // Every assembly currently loaded in the AppDomain that has a physical
+            // location on disk. This is what RazorLight's own entry-assembly lookup
+            // fails to do reliably under ASP.NET Core on .NET 6+, so we build the
+            // reference set ourselves instead of relying on PreserveCompilationContext
+            // (which no longer has any effect in modern SDKs).
+            var loadedAssemblies = AppDomain.CurrentDomain.GetAssemblies()
+                .Where(a => !a.IsDynamic && !string.IsNullOrWhiteSpace(a.Location));
+
+            foreach (var assembly in loadedAssemblies)
+            {
+                try
+                {
+                    references.Add(MetadataReference.CreateFromFile(assembly.Location));
+                }
+                catch
+                {
+                    // Some assemblies (e.g. certain native/interop ones) can't be
+                    // loaded as metadata references; skip them rather than fail
+                    // the whole engine build over one bad assembly.
+                }
+            }
+
+            return references;
         }
 
         public async Task<string> RenderAsync(string templateName, object model)

@@ -7,28 +7,24 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using VF_CR_Management_System.Business.Authentication;
-using VF_CR_Management_System.Business.ChangeRequestHandler;
 using VF_CR_Management_System.Business.ConnectionHandler;
 using VF_CR_Management_System.Business.EmailHandler;
 using VF_CR_Management_System.Data.Models;
 
 namespace VF_CR_Management_System.EmailService
 {
-    public class CREmailService
+    public class CREmailService : IApprovalNotifier
     {
         private readonly VF_CR_Management_System.Business.EmailHandler.IEmailService _emailService;
-        private readonly IChangeRequestService _changeRequestService;
         private readonly ADAuthentication _aDAuthentication;
         private readonly _ConnectionService _connectionService;
 
         public CREmailService(
             VF_CR_Management_System.Business.EmailHandler.IEmailService emailService,
-            IChangeRequestService changeRequestService,
             ADAuthentication aDAuthentication,
             _ConnectionService connectionService)
         {
             _emailService = emailService;
-            _changeRequestService = changeRequestService;
             _aDAuthentication = aDAuthentication;
             _connectionService = connectionService;
         }
@@ -77,6 +73,7 @@ namespace VF_CR_Management_System.EmailService
         // goes to AssignedBy (the person who assigned the approval), not
         // AssignedTo (the approver who rejected it).
         private const int DivisionHeadStepID = 1;
+        private const string DivisionHeadApprovalTemplate = "DivisionHeadApproval";
         private const string DivisionHeadRejectionTemplate = "DivisionHeadRejection";
 
         public async Task SendReminder1()
@@ -187,7 +184,7 @@ namespace VF_CR_Management_System.EmailService
 
                 var request = new EmailRequest
                 {
-                    To = assigneeUser.Email + ",dilushac@vallibelfinance.com",
+                    To = assigneeUser.Email,
                     Subject = "CR Management System | Pending Action Reminder",
                     TemplateName = templateName,
                     Model = approval.CRID,
@@ -287,11 +284,15 @@ namespace VF_CR_Management_System.EmailService
             var divisionLookup = GetDivisions();
 
             var assignedByUserNames = rejectedApprovals.Select(p => p.AssignedBy.ToString());
+            var assignedToUserNames = rejectedApprovals.Select(p => p.AssignedTo.ToString());
             var requesterUserNames = crLookup.Values
                 .Select(cr => cr.UserName)
                 .Where(u => !string.IsNullOrWhiteSpace(u));
 
-            var allUserNames = assignedByUserNames.Union(requesterUserNames, StringComparer.OrdinalIgnoreCase).ToList();
+            var allUserNames = assignedByUserNames
+                .Union(assignedToUserNames, StringComparer.OrdinalIgnoreCase)
+                .Union(requesterUserNames, StringComparer.OrdinalIgnoreCase)
+                .ToList();
             var userLookup = GetUsers(allUserNames);
 
             Console.WriteLine($"[Rejection] UserNames queried: {string.Join(", ", allUserNames)}");
@@ -326,9 +327,14 @@ namespace VF_CR_Management_System.EmailService
                     cr.RequestedBy = cr.UserName ?? "-";
                 }
 
+                var assignedToUserName = approval.AssignedTo.ToString();
+                cr.ApproverUserName = userLookup.TryGetValue(assignedToUserName, out var rejecterUser)
+                    ? $"{assignedToUserName} - {rejecterUser.FullName}"
+                    : assignedToUserName;
+
                 var request = new EmailRequest
                 {
-                    To = assignedByUser.Email + ",dilushac@vallibelfinance.com",
+                    To = assignedByUser.Email,
                     Subject = "CR Management System | Division Head Rejection",
                     TemplateName = DivisionHeadRejectionTemplate,
                     Model = approval.CRID,
@@ -352,11 +358,89 @@ namespace VF_CR_Management_System.EmailService
         }
 
         /// <summary>
-        /// Looks up UserManagementRevamp.Users rows for a set of UserName values
-        /// (the numeric-looking login id referenced by Approval.AssignedTo and
-        /// ChangeRequest.UserName). Keyed by UserName (string) since that's
-        /// what both tables actually store, even though it looks like a numeric id.
+        /// Sends an immediate "Division Head Approval" notification to the user who
+        /// was just assigned the approval (AssignedTo), for one specific ApprovalID.
+        /// Call this right after the Approval row for the Division Head Approval
+        /// step (StepID = DivisionHeadStepID) is inserted. Never throws — any
+        /// failure is logged and swallowed so it cannot roll back or fail the
+        /// caller's own transaction (CR creation, approval action, etc.).
         /// </summary>
+        public async Task NotifyDivisionHeadApprovalAssignedAsync(int crId, int approvalId, int assignedToUserId)
+        {
+            try
+            {
+                if (crId <= 0 || approvalId <= 0 || assignedToUserId <= 0)
+                {
+                    Console.WriteLine($"[DivisionHeadAssigned] Invalid arguments CRID={crId}, ApprovalID={approvalId}, AssignedTo={assignedToUserId}. Skipping.");
+                    return;
+                }
+
+                var assignedToUserName = assignedToUserId.ToString();
+
+                // 1. Resolve the ChangeRequest row
+                var cr = GetChangeRequests(new List<int> { crId }).Values.FirstOrDefault();
+                if (cr == null)
+                {
+                    Console.WriteLine($"[DivisionHeadAssigned] No ChangeRequest found for CRID={crId}. Skipping.");
+                    return;
+                }
+
+                // 2. Resolve requester + assignee together
+                var userNames = new List<string> { assignedToUserName };
+                if (!string.IsNullOrWhiteSpace(cr.UserName))
+                    userNames.Add(cr.UserName);
+
+                var userLookup = GetUsers(userNames.Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+
+                if (!userLookup.TryGetValue(assignedToUserName, out var assigneeUser) || string.IsNullOrWhiteSpace(assigneeUser.Email))
+                {
+                    Console.WriteLine($"[DivisionHeadAssigned] No email found for AssignedTo UserName={assignedToUserName} (CRID={crId}, ApprovalID={approvalId}). Skipping.");
+                    return;
+                }
+
+                // 3. Dedup against EmailNotification (reuse the same mechanism SendReminder1 uses)
+                var alreadyNotified = GetAlreadyNotified(new List<int> { crId });
+                if (alreadyNotified.Contains((crId, DivisionHeadStepID, assignedToUserId)))
+                {
+                    Console.WriteLine($"[DivisionHeadAssigned] Already notified for CRID={crId}, ApprovalID={approvalId}. Skipping.");
+                    return;
+                }
+
+                // 4. Populate display fields the template expects
+                var priorityLookup = GetPriorities();
+                var moduleLookup = GetModules();
+                var divisionLookup = GetDivisions();
+
+                cr.Division = divisionLookup.TryGetValue(cr.DivisionID, out var divName) ? divName : "-";
+                cr.Module = moduleLookup.TryGetValue(cr.ModuleID, out var modName) ? modName : "-";
+                cr.Priority = priorityLookup.TryGetValue(cr.PriorityID, out var prioName) ? prioName : "-";
+
+                cr.RequestedBy = (!string.IsNullOrWhiteSpace(cr.UserName) && userLookup.TryGetValue(cr.UserName, out var requesterUser))
+                    ? $"{cr.UserName} - {requesterUser.FullName}"
+                    : cr.UserName ?? "-";
+
+                var request = new EmailRequest
+                {
+                    To = assigneeUser.Email,
+                    Subject = "CR Management System | Pending Division Head Approval",
+                    TemplateName = DivisionHeadApprovalTemplate,
+                    Model = approvalId,
+                    CrModel = cr
+                };
+
+                await _emailService.SendAsync(request);
+                InsertEmailNotification(crId, assignedToUserId, DivisionHeadStepID, assigneeUser.Email);
+
+                Console.WriteLine($"[DivisionHeadAssigned] Email sent OK for CRID={crId}, ApprovalID={approvalId}");
+            }
+            catch (Exception ex)
+            {
+                // Swallow intentionally: this is a best-effort notification and must
+                // never fail the caller's own operation (e.g. CR creation).
+                Console.WriteLine($"[DivisionHeadAssigned] FAILED for CRID={crId}, ApprovalID={approvalId}: {ex}");
+            }
+        }
+
         private Dictionary<string, UserInfo> GetUsers(List<string> userNames)
         {
             var result = new Dictionary<string, UserInfo>(StringComparer.OrdinalIgnoreCase);
@@ -392,12 +476,7 @@ namespace VF_CR_Management_System.EmailService
             return result;
         }
 
-        /// <summary>
-        /// Pulls the ChangeRequest rows needed for a set of CRIDs, keyed by CRID.
-        /// Queries directly into the real ChangeRequest model. Only the columns
-        /// this reminder email needs are selected; every other ChangeRequest
-        /// property (Summary, Attachments, etc.) is left at its default.
-        /// </summary>
+
         private Dictionary<int, ChangeRequest> GetChangeRequests(List<int> crIds)
         {
             var result = new Dictionary<int, ChangeRequest>();
@@ -516,10 +595,10 @@ namespace VF_CR_Management_System.EmailService
 
         /// <summary>
         /// Returns the set of (CRID, StepID, EmpNo) combinations already
-        /// present in EmailNotification, so SendReminder1 / SendRejectionNotification1
-        /// don't re-send duplicates. EmpNo stores whichever UserName the
-        /// notification was actually sent to (AssignedTo for reminders,
-        /// AssignedBy for rejections).
+        /// present in EmailNotification, so SendReminder1 / SendRejectionNotification1 /
+        /// NotifyDivisionHeadApprovalAssignedAsync don't re-send duplicates. EmpNo
+        /// stores whichever UserName the notification was actually sent to
+        /// (AssignedTo for reminders/assignment, AssignedBy for rejections).
         /// </summary>
         private HashSet<(int CRID, int StepID, int AssignedTo)> GetAlreadyNotified(List<int> crIds)
         {

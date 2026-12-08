@@ -20,4 +20,11 @@
     <ProjectReference Include="..\VF_CR_Management_System.EmailService\VF_CR_Management_System.EmailService.csproj" />
   </ItemGroup>
 
+	<PropertyGroup>
+		<TargetFramework>net8.0</TargetFramework>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<PreserveCompilationReferences>true</PreserveCompilationReferences>
+	</PropertyGroup>
+
 </Project>

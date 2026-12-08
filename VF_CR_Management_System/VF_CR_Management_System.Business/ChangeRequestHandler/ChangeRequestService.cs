@@ -17,6 +17,7 @@ using System.Transactions;
 using VF_CR_Management_System.Business.ConnectionHandler;
 using VF_CR_Management_System.Data.Models;
 using static System.Runtime.InteropServices.JavaScript.JSType;
+using VF_CR_Management_System.Business.EmailHandler;
 
 namespace VF_CR_Management_System.Business.ChangeRequestHandler
 {
@@ -25,6 +26,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
         private static string ToJson(object obj) => obj == null ? null : JsonSerializer.Serialize(obj);
         private readonly _ConnectionService _connectionService;
         private readonly string _attachmentRootFolder;
+        private readonly IApprovalNotifier _approvalNotifier;
 
         // Whitelist of tables (and their PK column) that participate in full-row
         // before/after audit snapshots. ChangeRequest is now included here so every
@@ -39,12 +41,15 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             (Table: "Deployment", Key: "DeploymentID")
         };
 
-        public ChangeRequestService(_ConnectionService connectionService, IConfiguration configuration)
+        public ChangeRequestService(
+            _ConnectionService connectionService,
+            IConfiguration configuration,
+            IApprovalNotifier approvalNotifier)
         {
             _connectionService = connectionService;
+            _approvalNotifier = approvalNotifier;
             _attachmentRootFolder = configuration["AttachmentSettings:RootFolder"]
                 ?? throw new InvalidOperationException("AttachmentSettings:RootFolder is not configured.");
-
         }
         public async Task<int> CreateChangeRequestAsync(IFormCollection collection, string empId)
         {
@@ -195,7 +200,15 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
                 WriteRelatedTableAuditChanges(relatedAuditBeforeCreate, newCrId, empId, "Create");
 
+                if (approvalId > 0)
+                {
+                    // Best-effort notification; NotifyDivisionHeadApprovalAssignedAsync swallows
+                    // its own exceptions so a mail failure can never fail CR creation.
+                    await _approvalNotifier.NotifyDivisionHeadApprovalAssignedAsync(newCrId, approvalId, approverId);
+                }
+
                 return approvalRowsAffected > 0 ? newCrId : 0;
+
             }
 
             WriteRelatedTableAuditChanges(relatedAuditBeforeCreate, newCrId, empId, "Create");

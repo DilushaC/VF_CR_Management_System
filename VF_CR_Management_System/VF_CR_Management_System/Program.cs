@@ -5,11 +5,13 @@ using VF_CR_Management_System.Business.Authentication;
 using VF_CR_Management_System.Business.ChangeRequestHandler;
 using VF_CR_Management_System.Business.ConnectionHandler;
 using VF_CR_Management_System.Business.DivisionHandler;
+using VF_CR_Management_System.Business.EmailHandler;
+using VF_CR_Management_System.Business.MastersHandler;
 using VF_CR_Management_System.Business.ModuleHandler;
 using VF_CR_Management_System.Business.UserHandler;
 using VF_CR_Management_System.Business.VendorHandler;
-using VF_CR_Management_System.Business.MastersHandler;
 using VF_CR_Management_System.Data.Context;
+using VF_CR_Management_System.EmailService;
 using VF_CR_Management_System.Presentation.Filters;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -44,6 +46,12 @@ builder.Services.AddScoped<IModuleService, ModuleService>();
 builder.Services.AddScoped<IDivisionService, DivisionService>();
 builder.Services.AddScoped<IVendorService, VendorService>();
 builder.Services.AddScoped<IMastersService, MastersService>();
+
+builder.Services.AddScoped<VF_CR_Management_System.Business.EmailHandler.IEmailService,
+    VF_CR_Management_System.Business.EmailHandler.EmailService>();
+builder.Services.AddScoped<IEmailTemplateRenderer, EmailTemplateRenderer>();
+
+builder.Services.AddScoped<IApprovalNotifier, CREmailService>();
 
 // Add session services
 builder.Services.AddDistributedMemoryCache();
