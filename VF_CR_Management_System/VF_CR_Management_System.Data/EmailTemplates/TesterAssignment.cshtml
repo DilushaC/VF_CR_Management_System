@@ -1,0 +1,175 @@
+﻿@model VF_CR_Management_System.Data.Models.ChangeRequest
+<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <title>CRMS - Testing Assigned</title>
+    <!--[if mso]>
+    <noscript>
+    <xml>
+    <o:OfficeDocumentSettings>
+    <o:PixelsPerInch>96</o:PixelsPerInch>
+    </o:OfficeDocumentSettings>
+    </xml>
+    </noscript>
+    <![endif]-->
+</head>
+
+<body style="margin:0; padding:25px 12px; background-color:#f3eeee; font-family:Arial,Helvetica,sans-serif; color:#302126;">
+
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+        <tr>
+            <td align="center">
+
+                <table role="presentation" width="650" cellpadding="0" cellspacing="0" border="0"
+                       style="width:100%; max-width:650px; background:#ffffff; border:1px solid #eadcdc; border-radius:12px; overflow:hidden;">
+
+                    <!-- GOLD TOP LINE -->
+                    <tr>
+                        <td height="5" style="background:#f0b24a; font-size:0; line-height:0;">&nbsp;</td>
+                    </tr>
+
+                    <!-- HEADER -->
+                    <tr>
+                        <td style="background-color:#3f0a15; background-image:linear-gradient(135deg,#310711,#5c1020 60%,#8a3a4a); padding:30px 32px;">
+
+                            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                                <tr>
+                                    <td>
+                                        <div style="font-size:25px; font-weight:bold; letter-spacing:2px; color:#ffffff;">CRMS</div>
+                                        <div style="font-size:10px; letter-spacing:1.5px; color:#e8cbd0; margin-top:5px;">
+                                            CHANGE REQUEST MANAGEMENT SYSTEM
+                                        </div>
+                                    </td>
+                                    <td align="right" valign="top">
+                                        <span style="display:inline-block; padding:7px 12px; border:1px solid #c49b62; border-radius:20px; color:#f5d9a5; font-size:10px; font-weight:bold; letter-spacing:1px;">
+                                            QA UPDATE
+                                        </span>
+                                    </td>
+                                </tr>
+                            </table>
+
+                            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:30px;">
+                                <tr>
+                                    <td style="font-size:11px; color:#f0b24a; font-weight:bold; letter-spacing:2px;">
+                                        QUALITY ASSURANCE
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td style="font-size:29px; line-height:1.25; color:#ffffff; font-weight:bold; padding-top:8px;">
+                                        Testing Assigned
+                                    </td>
+                                </tr>
+                            </table>
+
+                        </td>
+                    </tr>
+
+                    <!-- EMAIL CONTENT -->
+                    <tr>
+                        <td style="padding:18px 30px 30px;">
+
+                            <p style="font-size:14px; line-height:1.7; margin:0 0 14px;">
+                                Dear <strong>Tester</strong>,
+                            </p>
+
+                            <p style="font-size:14px; line-height:1.8; color:#66545a; margin:0 0 25px;">
+                                A Change Request has been assigned to you for QA testing. Please review the request and complete the required testing. Once testing is completed, kindly update the testing results in the system.
+                            </p>
+
+                            <!-- DETAILS TABLE -->
+                            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse; border:1px solid #eadcdc;">
+
+                                <tr>
+                                    <td width="38%" style="padding:11px 13px; background:#fbf5f5; border:1px solid #eadcdc; font-size:12px; font-weight:bold; color:#68434c;">CR Number</td>
+                                    <td style="padding:11px 13px; border:1px solid #eadcdc; font-size:13px; font-weight:bold; color:#5c1020;">@Model.CRNumber</td>
+                                </tr>
+
+                                <tr>
+                                    <td style="padding:11px 13px; background:#fbf5f5; border:1px solid #eadcdc; font-size:12px; font-weight:bold; color:#68434c;">Change Title</td>
+                                    <td style="padding:11px 13px; border:1px solid #eadcdc; font-size:13px; color:#302126;">@Model.ChangeTitle</td>
+                                </tr>
+
+                                <tr>
+                                    <td style="padding:11px 13px; background:#fbf5f5; border:1px solid #eadcdc; font-size:12px; font-weight:bold; color:#68434c;">Division</td>
+                                    <td style="padding:11px 13px; border:1px solid #eadcdc; font-size:13px; color:#302126;">@Model.Division</td>
+                                </tr>
+
+                                <tr>
+                                    <td style="padding:11px 13px; background:#fbf5f5; border:1px solid #eadcdc; font-size:12px; font-weight:bold; color:#68434c;">Module</td>
+                                    <td style="padding:11px 13px; border:1px solid #eadcdc; font-size:13px; color:#302126;">@Model.Module</td>
+                                </tr>
+
+                                <tr>
+                                    <td style="padding:11px 13px; background:#fbf5f5; border:1px solid #eadcdc; font-size:12px; font-weight:bold; color:#68434c;">Priority</td>
+                                    <td style="padding:11px 13px; border:1px solid #eadcdc; font-size:13px; color:#302126;">@Model.Priority</td>
+                                </tr>
+
+                                <tr>
+                                    <td style="padding:11px 13px; background:#fbf5f5; border:1px solid #eadcdc; font-size:12px; font-weight:bold; color:#68434c;">Requested Date</td>
+                                    <td style="padding:11px 13px; border:1px solid #eadcdc; font-size:13px; color:#302126;">@Model.RequestedDate.ToString("dd MMM yyyy")</td>
+                                </tr>
+
+                                <tr>
+                                    <td style="padding:11px 13px; background:#fbf5f5; border:1px solid #eadcdc; font-size:12px; font-weight:bold; color:#68434c;">Requested By</td>
+                                    <td style="padding:11px 13px; border:1px solid #eadcdc; font-size:13px; color:#302126;">@Model.RequestedBy</td>
+                                </tr>
+
+                                <tr>
+                                    <td style="padding:11px 13px; background:#fbf5f5; border:1px solid #eadcdc; font-size:12px; font-weight:bold; color:#68434c;">Developer</td>
+                                    <td style="padding:11px 13px; border:1px solid #eadcdc; font-size:13px; color:#302126;">@(string.IsNullOrWhiteSpace(Model.AssessmentUserName) ? "-" : Model.AssessmentUserName)</td>
+                                </tr>
+
+                            </table>
+
+                            <!-- CTA BUTTON -->
+                            <table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:28px auto 25px;">
+                                <tr>
+                                    <td align="center">
+
+                                        <!--[if mso]>
+                                        <v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="#" style="height:48px;v-text-anchor:middle;width:230px;" arcsize="12%" strokecolor="#f0b24a" strokeweight="4px" fillcolor="#5c1020">
+                                        <w:anchorlock/>
+                                        <center style="color:#ffffff;font-family:Arial,sans-serif;font-size:12px;font-weight:bold;">OPEN CR MANAGEMENT SYSTEM &#8594;</center>
+                                        </v:roundrect>
+                                        <![endif]-->
+                                        <!--[if !mso]><!-->
+                                        <a href="#" target="_blank"
+                                           style="display:inline-block; background-color:#5c1020; color:#ffffff; text-decoration:none; padding:14px 28px; border-radius:6px; font-size:12px; font-weight:bold; letter-spacing:.5px; border-bottom:4px solid #f0b24a;">
+                                            OPEN CR MANAGEMENT SYSTEM &nbsp; &#8594;
+                                        </a>
+                                        <!--<![endif]-->
+
+                                    </td>
+                                </tr>
+                            </table>
+
+                            <p style="font-size:13px; line-height:1.7; color:#6f5b60; margin:0;">
+                                Regards,<br>
+                                <strong style="color:#5c1020;">CR Management System</strong>
+                            </p>
+
+                        </td>
+                    </tr>
+
+                    <!-- FOOTER -->
+                    <tr>
+                        <td style="background-color:#fbf5f5;border-top:1px solid #eadcdc;padding:20px 25px;text-align:center;" bgcolor="#fbf5f5">
+
+                            <p style="font-size:11px;color:#927e82;line-height:1.6;margin:0;font-family:Arial,Helvetica,sans-serif;">
+                                This is an automated notification from the Change Request Management System (CRMS).<br>
+                                Please do not reply to this email.
+                            </p>
+
+                        </td>
+                    </tr>
+
+                </table>
+            </td>
+        </tr>
+    </table>
+
+</body>
+</html>

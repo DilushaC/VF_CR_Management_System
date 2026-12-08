@@ -62,8 +62,8 @@ namespace VF_CR_Management_System.EmailService
         private static readonly Dictionary<int, string> StepTemplateMap = new Dictionary<int, string>
         {
             { 1, "DivisionHeadApproval" },
-            // { 2, "TechnicalAssessmentAssigned" },
-            // { 3, "ISSecurityApproval" },
+            { 4,  "DeveloperDocumentation" },
+            { 10, "TesterAssignment" },
             // { 4, "..." },
             // TODO: add the rest of the StepID -> TemplateName mappings here
         };
@@ -75,6 +75,17 @@ namespace VF_CR_Management_System.EmailService
         private const int DivisionHeadStepID = 1;
         private const string DivisionHeadApprovalTemplate = "DivisionHeadApproval";
         private const string DivisionHeadRejectionTemplate = "DivisionHeadRejection";
+
+        // Sentinel "StepID" values used only as the dedup key in EmailNotification
+        // for the two "approve CR" notifications below (StepOrder 2 = Assessment,
+        // StepOrder 3 = Testing). These are NOT real WorkflowStep.StepID values —
+        // those vary per workflow — they just need to be stable and not collide
+        // with DivisionHeadStepID (1) or any other sentinel in this class.
+        private const int AssessmentNotifyStepKey = 1002;
+        private const int TesterNotifyStepKey = 1003;
+
+        private const string AssessmentTemplate = "DeveloperDocumentation";
+        private const string TesterTemplate = "TesterAssignment"; // rename to match your actual .cshtml file name
 
         public async Task SendReminder1()
         {
@@ -367,11 +378,68 @@ namespace VF_CR_Management_System.EmailService
         /// </summary>
         public async Task NotifyDivisionHeadApprovalAssignedAsync(int crId, int approvalId, int assignedToUserId)
         {
+            await NotifyStepAssignedAsync(
+                crId, approvalId, assignedToUserId,
+                stepKey: DivisionHeadStepID,
+                templateName: DivisionHeadApprovalTemplate,
+                subject: "CR Management System | Pending Division Head Approval",
+                logTag: "DivisionHeadAssigned");
+        }
+
+        /// <summary>
+        /// Sends a "Developer Documentation" notification to the user assigned to
+        /// StepOrder 2 (the assessment step) right after a CR is approved by the
+        /// Division Head. Best-effort: never throws.
+        /// </summary>
+        public async Task NotifyAssessmentAssignedAsync(int crId, int approvalId, int assignedToUserId)
+        {
+            await NotifyStepAssignedAsync(
+                crId, approvalId, assignedToUserId,
+                stepKey: AssessmentNotifyStepKey,
+                templateName: AssessmentTemplate,
+                subject: "CR Management System | Developer Documentation Assigned",
+                logTag: "AssessmentAssigned");
+        }
+
+        /// <summary>
+        /// Sends a "Tester Assignment" notification to the user assigned to
+        /// StepOrder 3 (the testing step) right after a CR is approved by the
+        /// Division Head. Best-effort: never throws.
+        /// </summary>
+        public async Task NotifyTesterAssignedAsync(int crId, int approvalId, int assignedToUserId)
+        {
+            await NotifyStepAssignedAsync(
+                crId, approvalId, assignedToUserId,
+                stepKey: TesterNotifyStepKey,
+                templateName: TesterTemplate,
+                subject: "CR Management System | Testing Assigned",
+                logTag: "TesterAssigned");
+        }
+
+        /// <summary>
+        /// Shared "you've just been assigned a step" notifier used by
+        /// NotifyDivisionHeadApprovalAssignedAsync, NotifyAssessmentAssignedAsync and
+        /// NotifyTesterAssignedAsync. Never throws — any failure is logged and
+        /// swallowed so it cannot roll back or fail the caller's own transaction
+        /// (CR creation, approval action, etc.).
+        /// stepKey is used only as the EmailNotification dedup key (CRID, StepID,
+        /// EmpNo) — it does not have to match a real WorkflowStep.StepID, since the
+        /// caller already resolved the right step/assignee before calling in.
+        /// </summary>
+        private async Task NotifyStepAssignedAsync(
+            int crId,
+            int approvalId,
+            int assignedToUserId,
+            int stepKey,
+            string templateName,
+            string subject,
+            string logTag)
+        {
             try
             {
                 if (crId <= 0 || approvalId <= 0 || assignedToUserId <= 0)
                 {
-                    Console.WriteLine($"[DivisionHeadAssigned] Invalid arguments CRID={crId}, ApprovalID={approvalId}, AssignedTo={assignedToUserId}. Skipping.");
+                    Console.WriteLine($"[{logTag}] Invalid arguments CRID={crId}, ApprovalID={approvalId}, AssignedTo={assignedToUserId}. Skipping.");
                     return;
                 }
 
@@ -381,7 +449,7 @@ namespace VF_CR_Management_System.EmailService
                 var cr = GetChangeRequests(new List<int> { crId }).Values.FirstOrDefault();
                 if (cr == null)
                 {
-                    Console.WriteLine($"[DivisionHeadAssigned] No ChangeRequest found for CRID={crId}. Skipping.");
+                    Console.WriteLine($"[{logTag}] No ChangeRequest found for CRID={crId}. Skipping.");
                     return;
                 }
 
@@ -394,15 +462,15 @@ namespace VF_CR_Management_System.EmailService
 
                 if (!userLookup.TryGetValue(assignedToUserName, out var assigneeUser) || string.IsNullOrWhiteSpace(assigneeUser.Email))
                 {
-                    Console.WriteLine($"[DivisionHeadAssigned] No email found for AssignedTo UserName={assignedToUserName} (CRID={crId}, ApprovalID={approvalId}). Skipping.");
+                    Console.WriteLine($"[{logTag}] No email found for AssignedTo UserName={assignedToUserName} (CRID={crId}, ApprovalID={approvalId}). Skipping.");
                     return;
                 }
 
                 // 3. Dedup against EmailNotification (reuse the same mechanism SendReminder1 uses)
                 var alreadyNotified = GetAlreadyNotified(new List<int> { crId });
-                if (alreadyNotified.Contains((crId, DivisionHeadStepID, assignedToUserId)))
+                if (alreadyNotified.Contains((crId, stepKey, assignedToUserId)))
                 {
-                    Console.WriteLine($"[DivisionHeadAssigned] Already notified for CRID={crId}, ApprovalID={approvalId}. Skipping.");
+                    Console.WriteLine($"[{logTag}] Already notified for CRID={crId}, ApprovalID={approvalId}. Skipping.");
                     return;
                 }
 
@@ -422,22 +490,22 @@ namespace VF_CR_Management_System.EmailService
                 var request = new EmailRequest
                 {
                     To = assigneeUser.Email,
-                    Subject = "CR Management System | Pending Division Head Approval",
-                    TemplateName = DivisionHeadApprovalTemplate,
+                    Subject = subject,
+                    TemplateName = templateName,
                     Model = approvalId,
                     CrModel = cr
                 };
 
                 await _emailService.SendAsync(request);
-                InsertEmailNotification(crId, assignedToUserId, DivisionHeadStepID, assigneeUser.Email);
+                InsertEmailNotification(crId, assignedToUserId, stepKey, assigneeUser.Email);
 
-                Console.WriteLine($"[DivisionHeadAssigned] Email sent OK for CRID={crId}, ApprovalID={approvalId}");
+                Console.WriteLine($"[{logTag}] Email sent OK for CRID={crId}, ApprovalID={approvalId}");
             }
             catch (Exception ex)
             {
                 // Swallow intentionally: this is a best-effort notification and must
-                // never fail the caller's own operation (e.g. CR creation).
-                Console.WriteLine($"[DivisionHeadAssigned] FAILED for CRID={crId}, ApprovalID={approvalId}: {ex}");
+                // never fail the caller's own operation (e.g. CR approval).
+                Console.WriteLine($"[{logTag}] FAILED for CRID={crId}, ApprovalID={approvalId}: {ex}");
             }
         }
 
@@ -596,9 +664,10 @@ namespace VF_CR_Management_System.EmailService
         /// <summary>
         /// Returns the set of (CRID, StepID, EmpNo) combinations already
         /// present in EmailNotification, so SendReminder1 / SendRejectionNotification1 /
-        /// NotifyDivisionHeadApprovalAssignedAsync don't re-send duplicates. EmpNo
-        /// stores whichever UserName the notification was actually sent to
-        /// (AssignedTo for reminders/assignment, AssignedBy for rejections).
+        /// NotifyDivisionHeadApprovalAssignedAsync / NotifyAssessmentAssignedAsync /
+        /// NotifyTesterAssignedAsync don't re-send duplicates. EmpNo stores whichever
+        /// UserName the notification was actually sent to (AssignedTo for
+        /// reminders/assignment, AssignedBy for rejections).
         /// </summary>
         private HashSet<(int CRID, int StepID, int AssignedTo)> GetAlreadyNotified(List<int> crIds)
         {

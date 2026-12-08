@@ -753,11 +753,14 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             int testingStepId = Convert.ToInt32(testingStepIdObj);
 
+            // Changed: now returns the new ApprovalID (via SCOPE_IDENTITY) instead of just
+            // being executed for its row count, so we can pass it to the notifier.
             const string insertNextStepSql = @"
                 INSERT INTO Approval
                     (CRID, StepID, AssignedBy, AssignedTo, AssignedDate, Active)
                 VALUES
-                    (@CRID, @StepID, @AssignedBy, @AssignedTo, @AssignedDate, @Active)";
+                    (@CRID, @StepID, @AssignedBy, @AssignedTo, @AssignedDate, @Active);
+                SELECT CAST(SCOPE_IDENTITY() AS INT);";
 
             int InsertApproval(int stepId, int assignedTo)
             {
@@ -769,14 +772,27 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 p.Add("@AssignedDate", DateTime.Now);
                 p.Add("@Active", true);
 
-                return _connectionService.ExecuteWithPara(insertNextStepSql, p);
+                var result = _connectionService.ExecuteScalar(insertNextStepSql, p);
+                return result != null && result != DBNull.Value ? Convert.ToInt32(result) : 0;
             }
 
-            int assessmentRows = InsertApproval(assessmentStepId, approverId);
-            int testingRows = InsertApproval(testingStepId, testerId);
+            int assessmentApprovalId = InsertApproval(assessmentStepId, approverId);
+            int testingApprovalId = InsertApproval(testingStepId, testerId);
 
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, approvedByEmpId, "Approve");
-            return assessmentRows > 0 && testingRows > 0;
+
+            bool approveSuccess = assessmentApprovalId > 0 && testingApprovalId > 0;
+
+            if (approveSuccess)
+            {
+                // Best-effort notifications; NotifyAssessmentAssignedAsync /
+                // NotifyTesterAssignedAsync swallow their own exceptions so a mail
+                // failure can never fail CR approval.
+                await _approvalNotifier.NotifyAssessmentAssignedAsync(crId, assessmentApprovalId, approverId);
+                await _approvalNotifier.NotifyTesterAssignedAsync(crId, testingApprovalId, testerId);
+            }
+
+            return approveSuccess;
         }
         public async Task<IEnumerable<ChangeRequest>> GetAllChangeRequestsDraftsAsync(string empNo)
         {
