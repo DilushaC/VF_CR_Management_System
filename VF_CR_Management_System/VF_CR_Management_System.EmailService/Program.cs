@@ -12,6 +12,9 @@ using VF_CR_Management_System.Business.ModuleHandler;
 using VF_CR_Management_System.Business.UserHandler;
 using VF_CR_Management_System.Business.VendorHandler;
 using VF_CR_Management_System.Data.Context;
+using System;
+using System.IO;
+using System.Threading.Tasks;
 
 namespace VF_CR_Management_System.EmailService
 {
@@ -19,12 +22,13 @@ namespace VF_CR_Management_System.EmailService
     {
         public static async Task Main(string[] args)
         {
-            Console.WriteLine("Welcome to CR Management System Mail Service!");
+            Console.WriteLine(
+                "Welcome to CR Management System Mail Service!");
 
             try
             {
                 // ---------------------------------------
-                // 1. Configuration
+                // 1. CONFIGURATION
                 // ---------------------------------------
 
                 string baseDirectory = AppContext.BaseDirectory;
@@ -34,8 +38,7 @@ namespace VF_CR_Management_System.EmailService
 
                 string configPath = Path.Combine(
                     baseDirectory,
-                    "appsettings.json"
-                );
+                    "appsettings.json");
 
                 Console.WriteLine("Looking for configuration:");
                 Console.WriteLine(configPath);
@@ -44,8 +47,7 @@ namespace VF_CR_Management_System.EmailService
                 {
                     throw new FileNotFoundException(
                         "appsettings.json does not exist.",
-                        configPath
-                    );
+                        configPath);
                 }
 
                 Console.WriteLine("appsettings.json FOUND!");
@@ -55,17 +57,18 @@ namespace VF_CR_Management_System.EmailService
                     .AddJsonFile(
                         "appsettings.json",
                         optional: false,
-                        reloadOnChange: true
-                    )
+                        reloadOnChange: true)
                     .Build();
 
                 // ---------------------------------------
-                // 2. Dependency Injection
+                // 2. DEPENDENCY INJECTION
                 // ---------------------------------------
 
                 var services = new ServiceCollection();
 
-                services.AddSingleton<IHttpContextAccessor, HttpContextAccessor>();
+                services.AddSingleton<IHttpContextAccessor,
+                    HttpContextAccessor>();
+
                 services.AddSingleton<IConfiguration>(config);
 
                 services.AddScoped<DapperContext>();
@@ -80,20 +83,22 @@ namespace VF_CR_Management_System.EmailService
                 services.AddScoped<IMastersService, MastersService>();
 
                 services.AddScoped<
-                    IEmailService,
-                    VF_CR_Management_System.Business.EmailHandler.EmailService
-                >();
+                    VF_CR_Management_System.Business.EmailHandler.IEmailService,
+                    VF_CR_Management_System.Business.EmailHandler.EmailService>();
 
-                services.AddScoped<IEmailTemplateRenderer, EmailTemplateRenderer>();
+                services.AddScoped<
+                    IEmailTemplateRenderer,
+                    EmailTemplateRenderer>();
 
                 services.AddScoped<CREmailService>();
 
-                using var serviceProvider = services.BuildServiceProvider();
+                using var serviceProvider =
+                    services.BuildServiceProvider();
 
                 Console.WriteLine("Service Provider created.");
 
                 // ---------------------------------------
-                // 3. Resolve Email Service
+                // 3. RESOLVE EMAIL SERVICE
                 // ---------------------------------------
 
                 using var scope = serviceProvider.CreateScope();
@@ -104,27 +109,37 @@ namespace VF_CR_Management_System.EmailService
                 Console.WriteLine("CREmailService resolved.");
 
                 // ---------------------------------------
-                // 4. Execute Email Processes
+                // 4. EXECUTE EMAIL PROCESSES
                 // ---------------------------------------
 
+                // Pending approval notifications.
+                // Includes StepOrder 3 tester assignment.
                 await RunJobAsync(
                     "Reminder Notification",
-                    emailService.SendReminder1
-                );
+                    emailService.SendReminder1);
 
+                // QA Testing Passed notification.
+                // Condition: StepOrder = 3 AND IsApproved = 1.
+                // Recipient: Approval.AssignedBy.
+                // Template: TestingPassed.cshtml.
+                await RunJobAsync(
+                    "QA Testing Passed Notification",
+                    emailService.SendTestingPassedNotification);
+
+                // Division Head rejection notification.
                 await RunJobAsync(
                     "Division Head Rejection Notification",
-                    emailService.SendRejectionNotification1
-                );
+                    emailService.SendRejectionNotification1);
 
-                // IMPORTANT: IS Officer Rejection Email
+                // IS Security rejection notification.
                 await RunJobAsync(
                     "IS Officer Rejection Notification",
-                    emailService.SendISSecurityRejectionNotification
-                );
+                    emailService.SendISSecurityRejectionNotification);
 
                 Console.WriteLine();
+                Console.WriteLine("------------------------------------------");
                 Console.WriteLine("All email processes completed.");
+                Console.WriteLine("------------------------------------------");
             }
             catch (Exception ex)
             {
@@ -139,13 +154,12 @@ namespace VF_CR_Management_System.EmailService
         }
 
         // ---------------------------------------
-        // Execute each email process independently
+        // EXECUTE EACH EMAIL PROCESS INDEPENDENTLY
         // ---------------------------------------
 
         private static async Task RunJobAsync(
             string jobName,
-            Func<Task> job
-        )
+            Func<Task> job)
         {
             Console.WriteLine();
             Console.WriteLine("------------------------------------------");
@@ -156,10 +170,12 @@ namespace VF_CR_Management_System.EmailService
             {
                 await job();
 
+                Console.WriteLine();
                 Console.WriteLine($"{jobName} completed.");
             }
             catch (Exception ex)
             {
+                Console.WriteLine();
                 Console.WriteLine($"{jobName} FAILED!");
                 Console.WriteLine(ex.ToString());
             }
