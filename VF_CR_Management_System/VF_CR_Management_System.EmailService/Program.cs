@@ -162,6 +162,10 @@ namespace VF_CR_Management_System.EmailService
                     "Approval For Live Deployment Notification",
                     emailService.SendApprovalForLiveNotification);
 
+                await RunJobAsync(
+                    "Successfully Deployed Notification",
+                    emailService.SendSuccessfullyDeployedNotification);
+
                 // ---------------------------------------
                 // 5. COMPLETION
                 // ---------------------------------------

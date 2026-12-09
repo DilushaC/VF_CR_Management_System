@@ -104,6 +104,20 @@ namespace VF_CR_Management_System.EmailService
             public DateTime? ApprovalDate { get; set; }
         }
 
+        private class ReleaseClosureRow
+        {
+            public int ApprovalID { get; set; }
+            public int CRID { get; set; }
+            public int ReleaseClosureStepID { get; set; }
+            public DateTime? ApprovalDate { get; set; }
+        }
+
+        private class CompletionRecipientRow
+        {
+            public int CRID { get; set; }
+            public int EmpNo { get; set; }
+        }
+
         private class UserInfo
         {
             public string UserName { get; set; }
@@ -124,6 +138,7 @@ namespace VF_CR_Management_System.EmailService
         private const int DeveloperImplementationStepOrder = 7;
         private const int DivisionHeadTestingStepOrder = 8;
         private const int FinalApprovalStepOrder = 9;
+        private const int ReleaseClosureStepOrder = 10;
 
         private const int WorkflowID = 3;
 
@@ -154,6 +169,7 @@ namespace VF_CR_Management_System.EmailService
         private const string DeveloperImplementationApprovalTemplate = "DeveloperImplementationApproval";
         private const string HODFinalApprovalTemplate = "FinalApproval";
         private const string ApprovalForLiveTemplate = "ApprovalForLive";
+        private const string SuccessfullyDeployedTemplate = "ReleaseClosure";
 
         // ---------------------------------------------------------
         // 1. SEND PENDING APPROVAL REMINDERS
@@ -1756,6 +1772,307 @@ namespace VF_CR_Management_System.EmailService
                     $"[ApprovalForLive] General error: {ex}");
             }
         }
+
+
+        // ---------------------------------------------------------
+        // SUCCESSFULLY DEPLOYED NOTIFICATION
+        //
+        // Condition:
+        // StepOrder = 10 - Release Closure
+        // IsApproved = 1
+        //
+        // Recipients:
+        // All distinct employees assigned to any approval step
+        // for the same CRID throughout the workflow.
+        //
+        // Template:
+        // SuccessfullyDeployed.cshtml
+        // ---------------------------------------------------------
+
+        public async Task SendSuccessfullyDeployedNotification()
+        {
+            try
+            {
+                Console.WriteLine(
+                    "[SuccessfullyDeployed] Starting notification process.");
+
+                // 1. Get completed Release Closure approvals.
+                var completionQuery = @"
+            SELECT
+                a.ApprovalID,
+                a.CRID,
+                a.StepID AS ReleaseClosureStepID,
+                a.ApprovalDate
+            FROM CRManagementDB.dbo.Approval a
+            INNER JOIN CRManagementDB.dbo.WorkflowStep ws
+                ON ws.StepID = a.StepID
+            WHERE ws.StepOrder = @ReleaseClosureStepOrder
+              AND ws.WorkflowID = @WorkflowID
+              AND ws.Active = 1
+              AND a.IsApproved = 1
+              AND a.Active = 1";
+
+                var completionParameters = new DynamicParameters();
+
+                completionParameters.Add(
+                    "@ReleaseClosureStepOrder",
+                    ReleaseClosureStepOrder);
+
+                completionParameters.Add(
+                    "@WorkflowID",
+                    WorkflowID);
+
+                var completionTable = _connectionService.ReturnWithPara(
+                    completionQuery,
+                    completionParameters);
+
+                var completedRows = completionTable.AsEnumerable()
+                    .Select(row => new ReleaseClosureRow
+                    {
+                        ApprovalID = Convert.ToInt32(row["ApprovalID"]),
+                        CRID = Convert.ToInt32(row["CRID"]),
+                        ReleaseClosureStepID =
+                            Convert.ToInt32(row["ReleaseClosureStepID"]),
+                        ApprovalDate = row["ApprovalDate"] == DBNull.Value
+                            ? (DateTime?)null
+                            : Convert.ToDateTime(row["ApprovalDate"])
+                    })
+                    .ToList();
+
+                Console.WriteLine(
+                    $"[SuccessfullyDeployed] Completed approvals found: {completedRows.Count}");
+
+                if (!completedRows.Any())
+                {
+                    Console.WriteLine(
+                        "[SuccessfullyDeployed] No completed CRs found.");
+
+                    return;
+                }
+
+                // 2. Get distinct CRIDs.
+                var crIds = completedRows
+                    .Select(x => x.CRID)
+                    .Distinct()
+                    .ToList();
+
+                // 3. Get ALL employees assigned to any step of each CR.
+                //
+                // Important:
+                // We intentionally do not filter Approval.Active here.
+                // This includes previous assignees whose approval records
+                // may have been deactivated after reassignment.
+                var recipientQuery = @"
+            SELECT DISTINCT
+                a.CRID,
+                a.AssignedTo AS EmpNo
+            FROM CRManagementDB.dbo.Approval a
+            INNER JOIN CRManagementDB.dbo.WorkflowStep ws
+                ON ws.StepID = a.StepID
+            WHERE a.CRID IN @CRIds
+              AND ws.WorkflowID = @WorkflowID
+              AND ws.Active = 1
+              AND a.AssignedTo IS NOT NULL
+              AND a.AssignedTo > 0";
+
+                var recipientParameters = new DynamicParameters();
+
+                recipientParameters.Add("@CRIds", crIds);
+                recipientParameters.Add("@WorkflowID", WorkflowID);
+
+                var recipientTable = _connectionService.ReturnWithPara(
+                    recipientQuery,
+                    recipientParameters);
+
+                var recipients = recipientTable.AsEnumerable()
+                    .Select(row => new CompletionRecipientRow
+                    {
+                        CRID = Convert.ToInt32(row["CRID"]),
+                        EmpNo = Convert.ToInt32(row["EmpNo"])
+                    })
+                    .ToList();
+
+                Console.WriteLine(
+                    $"[SuccessfullyDeployed] Assigned employee records found: {recipients.Count}");
+
+                if (!recipients.Any())
+                {
+                    Console.WriteLine(
+                        "[SuccessfullyDeployed] No assigned employees found.");
+
+                    return;
+                }
+
+                // 4. Get all Change Requests.
+                var crLookup = GetChangeRequests(crIds);
+
+                // 5. Get all employee numbers.
+                // Include requester usernames as well, in case the requester
+                // is not assigned to an approval step.
+                var allUserNames = recipients
+                    .Select(x => x.EmpNo.ToString())
+                    .Union(
+                        crLookup.Values
+                            .Select(x => x.UserName)
+                            .Where(x => !string.IsNullOrWhiteSpace(x)),
+                        StringComparer.OrdinalIgnoreCase)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                var userLookup = GetUsers(allUserNames);
+
+                // 6. Get reference data.
+                var priorityLookup = GetPriorities();
+                var moduleLookup = GetModules();
+                var divisionLookup = GetDivisions();
+
+                // 7. Process each completed CR.
+                foreach (var completedApproval in completedRows)
+                {
+                    try
+                    {
+                        Console.WriteLine(
+                            $"[SuccessfullyDeployed] Processing CRID={completedApproval.CRID}, " +
+                            $"ApprovalID={completedApproval.ApprovalID}");
+
+                        if (!crLookup.TryGetValue(
+                                completedApproval.CRID,
+                                out var cr))
+                        {
+                            Console.WriteLine(
+                                $"[SuccessfullyDeployed] CR not found: {completedApproval.CRID}");
+
+                            continue;
+                        }
+
+                        // Get all unique recipients for this CR.
+                        var crRecipients = recipients
+                            .Where(x => x.CRID == completedApproval.CRID)
+                            .Select(x => x.EmpNo)
+                            .Distinct()
+                            .ToList();
+
+                        if (!crRecipients.Any())
+                        {
+                            Console.WriteLine(
+                                $"[SuccessfullyDeployed] No recipients for CRID={completedApproval.CRID}");
+
+                            continue;
+                        }
+
+                        // Populate CR details once for this CR.
+                        PopulateChangeRequest(
+                            cr,
+                            userLookup,
+                            priorityLookup,
+                            moduleLookup,
+                            divisionLookup);
+
+                        // 8. Send an email to every assigned employee.
+                        foreach (var empNo in crRecipients)
+                        {
+                            try
+                            {
+                                var userName = empNo.ToString();
+
+                                // Get recipient details.
+                                if (!userLookup.TryGetValue(
+                                        userName,
+                                        out var recipientUser) ||
+                                    string.IsNullOrWhiteSpace(recipientUser.Email))
+                                {
+                                    Console.WriteLine(
+                                        $"[SuccessfullyDeployed] Active user/email not found: {userName}");
+
+                                    continue;
+                                }
+
+                                // 9. Prevent duplicate notifications.
+                                //
+                                // Uses the Release Closure StepID and notification type.
+                                // Each employee receives this notification only once
+                                // for the same CRID.
+                                if (IsNotificationAlreadySent(
+                                        completedApproval.CRID,
+                                        empNo,
+                                        completedApproval.ReleaseClosureStepID,
+                                        "SuccessfullyDeployed"))
+                                {
+                                    Console.WriteLine(
+                                        $"[SuccessfullyDeployed] Already notified. " +
+                                        $"CRID={completedApproval.CRID}, EmpNo={empNo}");
+
+                                    continue;
+                                }
+
+                                // Set recipient name for templates that use
+                                // ApproverUserName.
+                                cr.ApproverUserName =
+                                    $"{recipientUser.UserName} - {recipientUser.FullName}";
+
+                                var emailRequest = new EmailRequest
+                                {
+                                    To = recipientUser.Email,
+
+                                    Subject =
+                                        "CR Management System | Change Request Successfully Deployed",
+
+                                    TemplateName = SuccessfullyDeployedTemplate,
+
+                                    Model = completedApproval.CRID,
+
+                                    CrModel = cr
+                                };
+
+                                Console.WriteLine(
+                                    $"[SuccessfullyDeployed] Sending email to " +
+                                    $"{recipientUser.Email} (EmpNo: {empNo})");
+
+                                // 10. Send email.
+                                await _emailService.SendAsync(emailRequest);
+
+                                // 11. Insert notification record only after
+                                // successful email sending.
+                                InsertEmailNotification(
+                                    completedApproval.CRID,
+                                    empNo,
+                                    completedApproval.ReleaseClosureStepID,
+                                    recipientUser.Email,
+                                    "SuccessfullyDeployed");
+
+                                Console.WriteLine(
+                                    $"[SuccessfullyDeployed] Email sent successfully. " +
+                                    $"CRID={completedApproval.CRID}, " +
+                                    $"ApprovalID={completedApproval.ApprovalID}, " +
+                                    $"EmpNo={empNo}, " +
+                                    $"To={recipientUser.Email}");
+                            }
+                            catch (Exception ex)
+                            {
+                                Console.WriteLine(
+                                    $"[SuccessfullyDeployed] Failed for CRID=" +
+                                    $"{completedApproval.CRID}, EmpNo={empNo}: {ex}");
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine(
+                            $"[SuccessfullyDeployed] Error processing CRID=" +
+                            $"{completedApproval.CRID}: {ex}");
+                    }
+                }
+
+                Console.WriteLine(
+                    "[SuccessfullyDeployed] Notification process completed.");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(
+                    $"[SuccessfullyDeployed] General error: {ex}");
+            }
+        }
+
 
 
 
