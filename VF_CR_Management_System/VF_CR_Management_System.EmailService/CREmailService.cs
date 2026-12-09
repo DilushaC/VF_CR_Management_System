@@ -82,6 +82,28 @@ namespace VF_CR_Management_System.EmailService
             public DateTime? ApprovalDate { get; set; }
         }
 
+        private class FinalApprovalRow
+        {
+            public int ApprovalID { get; set; }
+
+            public int CRID { get; set; }
+
+            public int DivisionHeadTestingStepID { get; set; }
+
+            public int FinalApproverAssignedTo { get; set; }
+
+            public DateTime? ApprovalDate { get; set; }
+        }
+
+        private class ApprovalForLiveRow
+        {
+            public int ApprovalID { get; set; }
+            public int CRID { get; set; }
+            public int FinalApprovalStepID { get; set; }
+            public int DeveloperAssignedTo { get; set; }
+            public DateTime? ApprovalDate { get; set; }
+        }
+
         private class UserInfo
         {
             public string UserName { get; set; }
@@ -100,6 +122,8 @@ namespace VF_CR_Management_System.EmailService
         private const int SecurityStepOrder = 5;
         private const int DivisionHeadSecurityStepOrder = 6;
         private const int DeveloperImplementationStepOrder = 7;
+        private const int DivisionHeadTestingStepOrder = 8;
+        private const int FinalApprovalStepOrder = 9;
 
         private const int WorkflowID = 3;
 
@@ -128,6 +152,8 @@ namespace VF_CR_Management_System.EmailService
         private const string SecurityTemplate = "ISOfficerApprovalRequest";
         private const string DivisionHeadSecurityApprovalTemplate = "DivisionHeadSecurityApproval";
         private const string DeveloperImplementationApprovalTemplate = "DeveloperImplementationApproval";
+        private const string HODFinalApprovalTemplate = "FinalApproval";
+        private const string ApprovalForLiveTemplate = "ApprovalForLive";
 
         // ---------------------------------------------------------
         // 1. SEND PENDING APPROVAL REMINDERS
@@ -1238,6 +1264,499 @@ namespace VF_CR_Management_System.EmailService
                     $"[TestingFailed] General error: {ex}");
             }
         }
+
+
+
+        // ---------------------------------------------------------
+        // FINAL APPROVAL NOTIFICATION
+        //
+        // Condition:
+        // StepOrder 8 - Division Head Testing Approval
+        // IsApproved = 1
+        //
+        // Recipient:
+        // StepOrder 9 - Final Approval
+        // AssignedTo
+        //
+        // Template:
+        // HODFinalApprovalRequired.cshtml
+        // ---------------------------------------------------------
+
+        public async Task SendFinalApprovalNotification()
+        {
+            try
+            {
+                Console.WriteLine(
+                    "[FinalApproval] Starting notification process.");
+
+                var query = @"
+            SELECT
+                divisionHeadApproval.ApprovalID,
+                divisionHeadApproval.CRID,
+                divisionHeadApproval.StepID AS DivisionHeadTestingStepID,
+                divisionHeadApproval.ApprovalDate,
+                finalApproval.AssignedTo AS FinalApproverAssignedTo
+
+            FROM CRManagementDB.dbo.Approval divisionHeadApproval
+
+            INNER JOIN CRManagementDB.dbo.WorkflowStep divisionHeadStep
+                ON divisionHeadStep.StepID = divisionHeadApproval.StepID
+
+            OUTER APPLY
+            (
+                SELECT TOP 1
+                    finalApproval.AssignedTo,
+                    finalApproval.ApprovalID,
+                    finalApproval.AssignedDate
+
+                FROM CRManagementDB.dbo.Approval finalApproval
+
+                INNER JOIN CRManagementDB.dbo.WorkflowStep finalStep
+                    ON finalStep.StepID = finalApproval.StepID
+
+                WHERE finalApproval.CRID = divisionHeadApproval.CRID
+                  AND finalStep.StepOrder = @FinalApprovalStepOrder
+                  AND finalStep.WorkflowID = @WorkflowID
+                  AND finalStep.Active = 1
+                  AND finalApproval.Active = 1
+                  AND finalApproval.IsApproved IS NULL
+                  AND finalApproval.AssignedTo IS NOT NULL
+
+                ORDER BY
+                    finalApproval.AssignedDate DESC,
+                    finalApproval.ApprovalID DESC
+
+            ) finalApproval
+
+            WHERE divisionHeadStep.StepOrder = @DivisionHeadTestingStepOrder
+              AND divisionHeadStep.WorkflowID = @WorkflowID
+              AND divisionHeadStep.Active = 1
+              AND divisionHeadApproval.IsApproved = 1
+              AND divisionHeadApproval.Active = 1
+              AND finalApproval.AssignedTo IS NOT NULL";
+
+                var parameters = new DynamicParameters();
+
+                parameters.Add(
+                    "@DivisionHeadTestingStepOrder",
+                    DivisionHeadTestingStepOrder);
+
+                parameters.Add(
+                    "@FinalApprovalStepOrder",
+                    FinalApprovalStepOrder);
+
+                parameters.Add("@WorkflowID", WorkflowID);
+
+                var table = _connectionService.ReturnWithPara(
+                    query,
+                    parameters);
+
+                var finalApprovalRows = table.AsEnumerable()
+                    .Select(row => new FinalApprovalRow
+                    {
+                        ApprovalID = Convert.ToInt32(row["ApprovalID"]),
+
+                        CRID = Convert.ToInt32(row["CRID"]),
+
+                        DivisionHeadTestingStepID =
+                            Convert.ToInt32(row["DivisionHeadTestingStepID"]),
+
+                        FinalApproverAssignedTo =
+                            Convert.ToInt32(row["FinalApproverAssignedTo"]),
+
+                        ApprovalDate = row["ApprovalDate"] == DBNull.Value
+                            ? (DateTime?)null
+                            : Convert.ToDateTime(row["ApprovalDate"])
+                    })
+                    .ToList();
+
+                Console.WriteLine(
+                    $"[FinalApproval] Eligible records found: {finalApprovalRows.Count}");
+
+                if (!finalApprovalRows.Any())
+                {
+                    Console.WriteLine(
+                        "[FinalApproval] No final approval notifications required.");
+
+                    return;
+                }
+
+                // Get related change requests.
+                var crIds = finalApprovalRows
+                    .Select(x => x.CRID)
+                    .Distinct()
+                    .ToList();
+
+                var crLookup = GetChangeRequests(crIds);
+
+                // Collect final approver and requester employee numbers.
+                var allUserNames = finalApprovalRows
+                    .Select(x => x.FinalApproverAssignedTo.ToString())
+                    .Union(
+                        crLookup.Values
+                            .Select(x => x.UserName)
+                            .Where(x => !string.IsNullOrWhiteSpace(x)),
+                        StringComparer.OrdinalIgnoreCase)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                var userLookup = GetUsers(allUserNames);
+
+                var priorityLookup = GetPriorities();
+                var moduleLookup = GetModules();
+                var divisionLookup = GetDivisions();
+
+                foreach (var approval in finalApprovalRows)
+                {
+                    try
+                    {
+                        Console.WriteLine(
+                            $"[FinalApproval] Processing CRID={approval.CRID}, " +
+                            $"ApprovalID={approval.ApprovalID}, " +
+                            $"FinalApprover={approval.FinalApproverAssignedTo}");
+
+                        // Get Change Request.
+                        if (!crLookup.TryGetValue(
+                                approval.CRID,
+                                out var cr))
+                        {
+                            Console.WriteLine(
+                                $"[FinalApproval] Change Request not found: {approval.CRID}");
+
+                            continue;
+                        }
+
+                        var finalApproverUserName =
+                            approval.FinalApproverAssignedTo.ToString();
+
+                        // Get final approver details.
+                        if (!userLookup.TryGetValue(
+                                finalApproverUserName,
+                                out var finalApproverUser) ||
+                            string.IsNullOrWhiteSpace(finalApproverUser.Email))
+                        {
+                            Console.WriteLine(
+                                $"[FinalApproval] Final approver email not found: " +
+                                $"{finalApproverUserName}");
+
+                            continue;
+                        }
+
+                        // Prevent duplicate notifications.
+                        if (IsNotificationAlreadySent(
+                                approval.CRID,
+                                approval.FinalApproverAssignedTo,
+                                approval.DivisionHeadTestingStepID,
+                                "HODFinalApprovalRequired"))
+                        {
+                            Console.WriteLine(
+                                $"[FinalApproval] Already notified. " +
+                                $"CRID={approval.CRID}, " +
+                                $"FinalApprover={approval.FinalApproverAssignedTo}");
+
+                            continue;
+                        }
+
+                        // Populate CR details.
+                        PopulateChangeRequest(
+                            cr,
+                            userLookup,
+                            priorityLookup,
+                            moduleLookup,
+                            divisionLookup);
+
+                        // Set final approver details for the email template.
+                        cr.ApproverUserName =
+                            $"{finalApproverUser.UserName} - {finalApproverUser.FullName}";
+
+                        var emailRequest = new EmailRequest
+                        {
+                            To = finalApproverUser.Email,
+
+                            Subject =
+                                "CR Management System | HOD Final Approval Required",
+
+                            TemplateName = HODFinalApprovalTemplate,
+
+                            Model = approval.CRID,
+
+                            CrModel = cr
+                        };
+
+                        Console.WriteLine(
+                            $"[FinalApproval] Sending email to " +
+                            $"{finalApproverUser.Email}");
+
+                        // Send email.
+                        await _emailService.SendAsync(emailRequest);
+
+                        // Record notification only after successful sending.
+                        InsertEmailNotification(
+                            approval.CRID,
+                            approval.FinalApproverAssignedTo,
+                            approval.DivisionHeadTestingStepID,
+                            finalApproverUser.Email,
+                            "HODFinalApprovalRequired");
+
+                        Console.WriteLine(
+                            $"[FinalApproval] Email sent successfully. " +
+                            $"CRID={approval.CRID}, " +
+                            $"ApprovalID={approval.ApprovalID}, " +
+                            $"Recipient={finalApproverUser.Email}");
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine(
+                            $"[FinalApproval] Error for ApprovalID=" +
+                            $"{approval.ApprovalID}: {ex}");
+                    }
+                }
+
+                Console.WriteLine(
+                    "[FinalApproval] Notification process completed.");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(
+                    $"[FinalApproval] General error: {ex}");
+            }
+        }
+
+
+
+        // ---------------------------------------------------------
+        // APPROVAL FOR LIVE DEPLOYMENT NOTIFICATION
+        //
+        // Condition:
+        // StepOrder 9 - Final Approval
+        // IsApproved = 1
+        //
+        // Recipient:
+        // Latest StepOrder 7 - Developer Implementation
+        // AssignedTo
+        //
+        // Template:
+        // ApprovalForLive.cshtml
+        // ---------------------------------------------------------
+
+        public async Task SendApprovalForLiveNotification()
+        {
+            try
+            {
+                Console.WriteLine(
+                    "[ApprovalForLive] Starting notification process.");
+
+                var query = @"
+            SELECT
+                finalApproval.ApprovalID,
+                finalApproval.CRID,
+                finalApproval.StepID AS FinalApprovalStepID,
+                finalApproval.ApprovalDate,
+                developerApproval.AssignedTo AS DeveloperAssignedTo
+
+            FROM CRManagementDB.dbo.Approval finalApproval
+
+            INNER JOIN CRManagementDB.dbo.WorkflowStep finalStep
+                ON finalStep.StepID = finalApproval.StepID
+
+            OUTER APPLY
+            (
+                SELECT TOP 1
+                    devApproval.AssignedTo,
+                    devApproval.AssignedDate,
+                    devApproval.ApprovalID
+
+                FROM CRManagementDB.dbo.Approval devApproval
+
+                INNER JOIN CRManagementDB.dbo.WorkflowStep devStep
+                    ON devStep.StepID = devApproval.StepID
+
+                WHERE devApproval.CRID = finalApproval.CRID
+                  AND devStep.StepOrder = @DeveloperImplementationStepOrder
+                  AND devStep.WorkflowID = @WorkflowID
+                  AND devStep.Active = 1
+                  AND devApproval.Active = 1
+                  AND devApproval.AssignedTo IS NOT NULL
+
+                ORDER BY
+                    devApproval.AssignedDate DESC,
+                    devApproval.ApprovalID DESC
+
+            ) developerApproval
+
+            WHERE finalStep.StepOrder = @FinalApprovalStepOrder
+              AND finalStep.WorkflowID = @WorkflowID
+              AND finalStep.Active = 1
+              AND finalApproval.IsApproved = 1
+              AND finalApproval.Active = 1
+              AND developerApproval.AssignedTo IS NOT NULL";
+
+                var parameters = new DynamicParameters();
+
+                parameters.Add(
+                    "@FinalApprovalStepOrder",
+                    FinalApprovalStepOrder);
+
+                parameters.Add(
+                    "@DeveloperImplementationStepOrder",
+                    DeveloperImplementationStepOrder);
+
+                parameters.Add("@WorkflowID", WorkflowID);
+
+                var table = _connectionService.ReturnWithPara(
+                    query,
+                    parameters);
+
+                var approvedRows = table.AsEnumerable()
+                    .Select(row => new ApprovalForLiveRow
+                    {
+                        ApprovalID = Convert.ToInt32(row["ApprovalID"]),
+                        CRID = Convert.ToInt32(row["CRID"]),
+                        FinalApprovalStepID =
+                            Convert.ToInt32(row["FinalApprovalStepID"]),
+                        DeveloperAssignedTo =
+                            Convert.ToInt32(row["DeveloperAssignedTo"]),
+                        ApprovalDate = row["ApprovalDate"] == DBNull.Value
+                            ? (DateTime?)null
+                            : Convert.ToDateTime(row["ApprovalDate"])
+                    })
+                    .ToList();
+
+                Console.WriteLine(
+                    $"[ApprovalForLive] Approved records found: {approvedRows.Count}");
+
+                if (!approvedRows.Any())
+                {
+                    Console.WriteLine(
+                        "[ApprovalForLive] No notifications required.");
+                    return;
+                }
+
+                var crIds = approvedRows
+                    .Select(x => x.CRID)
+                    .Distinct()
+                    .ToList();
+
+                var crLookup = GetChangeRequests(crIds);
+
+                var allUserNames = approvedRows
+                    .Select(x => x.DeveloperAssignedTo.ToString())
+                    .Union(
+                        crLookup.Values
+                            .Select(x => x.UserName)
+                            .Where(x => !string.IsNullOrWhiteSpace(x)),
+                        StringComparer.OrdinalIgnoreCase)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                var userLookup = GetUsers(allUserNames);
+
+                var priorityLookup = GetPriorities();
+                var moduleLookup = GetModules();
+                var divisionLookup = GetDivisions();
+
+                foreach (var approval in approvedRows)
+                {
+                    try
+                    {
+                        Console.WriteLine(
+                            $"[ApprovalForLive] Processing CRID={approval.CRID}, " +
+                            $"ApprovalID={approval.ApprovalID}, " +
+                            $"Developer={approval.DeveloperAssignedTo}");
+
+                        if (!crLookup.TryGetValue(
+                                approval.CRID,
+                                out var cr))
+                        {
+                            Console.WriteLine(
+                                $"[ApprovalForLive] Change Request not found: {approval.CRID}");
+                            continue;
+                        }
+
+                        var developerUserName =
+                            approval.DeveloperAssignedTo.ToString();
+
+                        if (!userLookup.TryGetValue(
+                                developerUserName,
+                                out var developerUser) ||
+                            string.IsNullOrWhiteSpace(developerUser.Email))
+                        {
+                            Console.WriteLine(
+                                $"[ApprovalForLive] Developer email not found: {developerUserName}");
+                            continue;
+                        }
+
+                        // Prevent duplicate notifications.
+                        if (IsNotificationAlreadySent(
+                                approval.CRID,
+                                approval.DeveloperAssignedTo,
+                                approval.FinalApprovalStepID,
+                                "ApprovalForLive"))
+                        {
+                            Console.WriteLine(
+                                $"[ApprovalForLive] Already notified. " +
+                                $"CRID={approval.CRID}, " +
+                                $"Developer={approval.DeveloperAssignedTo}");
+                            continue;
+                        }
+
+                        PopulateChangeRequest(
+                            cr,
+                            userLookup,
+                            priorityLookup,
+                            moduleLookup,
+                            divisionLookup);
+
+                        cr.ApproverUserName =
+                            $"{developerUser.UserName} - {developerUser.FullName}";
+
+                        var emailRequest = new EmailRequest
+                        {
+                            To = developerUser.Email,
+                            Subject =
+                                "CR Management System | Final Approval Granted - Live Deployment",
+                            TemplateName = ApprovalForLiveTemplate,
+                            Model = approval.CRID,
+                            CrModel = cr
+                        };
+
+                        Console.WriteLine(
+                            $"[ApprovalForLive] Sending email to {developerUser.Email}");
+
+                        await _emailService.SendAsync(emailRequest);
+
+                        // Log only after successful email sending.
+                        InsertEmailNotification(
+                            approval.CRID,
+                            approval.DeveloperAssignedTo,
+                            approval.FinalApprovalStepID,
+                            developerUser.Email,
+                            "ApprovalForLive");
+
+                        Console.WriteLine(
+                            $"[ApprovalForLive] Email sent successfully. " +
+                            $"CRID={approval.CRID}, " +
+                            $"ApprovalID={approval.ApprovalID}, " +
+                            $"Recipient={developerUser.Email}");
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine(
+                            $"[ApprovalForLive] Error for ApprovalID=" +
+                            $"{approval.ApprovalID}: {ex}");
+                    }
+                }
+
+                Console.WriteLine(
+                    "[ApprovalForLive] Notification process completed.");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(
+                    $"[ApprovalForLive] General error: {ex}");
+            }
+        }
+
 
 
         // ---------------------------------------------------------

@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Http;
+﻿
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using VF_CR_Management_System.Business.Authentication;
@@ -111,13 +112,13 @@ namespace VF_CR_Management_System.EmailService
                 // 4. EXECUTE EMAIL PROCESSES
                 // ---------------------------------------
 
-                // Pending approval notifications.
+                // 1. Pending approval notifications.
                 // Includes StepOrder 3 tester assignment.
                 await RunJobAsync(
                     "Reminder Notification",
                     emailService.SendReminder1);
 
-                // QA Testing Passed notification.
+                // 2. QA Testing Passed notification.
                 // Condition: StepOrder = 3 AND IsApproved = 1.
                 // Recipient: Approval.AssignedBy.
                 // Template: TestingPassed.cshtml.
@@ -125,7 +126,7 @@ namespace VF_CR_Management_System.EmailService
                     "QA Testing Passed Notification",
                     emailService.SendTestingPassedNotification);
 
-                // QA Testing Failed notification.
+                // 3. QA Testing Failed notification.
                 // Condition: StepOrder = 3 AND IsApproved = 0.
                 // Recipient: Developer assigned at StepOrder 2.
                 // Template: TestingFailed.cshtml.
@@ -133,15 +134,37 @@ namespace VF_CR_Management_System.EmailService
                     "QA Testing Failed Notification",
                     emailService.SendTestingFailedNotification);
 
-                // Division Head rejection notification.
+                // 4. Division Head rejection notification.
                 await RunJobAsync(
                     "Division Head Rejection Notification",
                     emailService.SendRejectionNotification1);
 
-                // IS Security rejection notification.
+                // 5. IS Security rejection notification.
                 await RunJobAsync(
                     "IS Officer Rejection Notification",
                     emailService.SendISSecurityRejectionNotification);
+
+                // 6. HOD Final Approval Required notification.
+                //
+                // Trigger:
+                // StepOrder = 8 AND IsApproved = 1.
+                //
+                // Recipient:
+                // Approval.AssignedTo at StepOrder = 9.
+                //
+                // Template:
+                // HODFinalApprovalRequired.cshtml.
+                await RunJobAsync(
+                    "HOD Final Approval Notification",
+                    emailService.SendFinalApprovalNotification);
+
+                await RunJobAsync(
+                    "Approval For Live Deployment Notification",
+                    emailService.SendApprovalForLiveNotification);
+
+                // ---------------------------------------
+                // 5. COMPLETION
+                // ---------------------------------------
 
                 Console.WriteLine();
                 Console.WriteLine("------------------------------------------");
