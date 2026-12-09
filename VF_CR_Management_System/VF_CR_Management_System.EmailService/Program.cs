@@ -166,6 +166,10 @@ namespace VF_CR_Management_System.EmailService
                     "Successfully Deployed Notification",
                     emailService.SendSuccessfullyDeployedNotification);
 
+                await RunJobAsync(
+                    "Tester Assignment Notification",
+                    emailService.SendTesterAssignmentNotification);
+
                 // ---------------------------------------
                 // 5. COMPLETION
                 // ---------------------------------------
