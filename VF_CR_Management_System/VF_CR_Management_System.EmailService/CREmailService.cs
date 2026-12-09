@@ -54,6 +54,23 @@ namespace VF_CR_Management_System.EmailService
             public DateTime? ApprovalDate { get; set; }
         }
 
+        private class TestingFailedRow
+        {
+            public int ApprovalID { get; set; }
+            public int CRID { get; set; }
+            public int TestingStepID { get; set; }
+
+            public int? TesterAssignedTo { get; set; }
+
+            public int? DeveloperDocumentationAssignedTo { get; set; }
+
+            public int? DeveloperImplementationAssignedTo { get; set; }
+
+            public string Comments { get; set; }
+
+            public DateTime? ApprovalDate { get; set; }
+        }
+
         private class SecurityRejectionRow
         {
             public int ApprovalID { get; set; }
@@ -107,6 +124,7 @@ namespace VF_CR_Management_System.EmailService
         private const string AssessmentTemplate = "DeveloperDocumentation";
         private const string TesterTemplate = "TesterAssignment";
         private const string TestingPassedTemplate = "TestingPassed";
+        private const string TestingFailedTemplate = "TestingFailed";
         private const string SecurityTemplate = "ISOfficerApprovalRequest";
         private const string DivisionHeadSecurityApprovalTemplate = "DivisionHeadSecurityApproval";
         private const string DeveloperImplementationApprovalTemplate = "DeveloperImplementationApproval";
@@ -892,6 +910,335 @@ namespace VF_CR_Management_System.EmailService
                     $"[SecurityRejection] General error: {ex}");
             }
         }
+
+
+        // ---------------------------------------------------------
+        // QA TESTING FAILED NOTIFICATION
+        //
+        // Conditions:
+        // WorkflowStep.StepOrder = 3
+        // Approval.IsApproved = 0
+        //
+        // Recipient:
+        // Developer assigned at Workflow StepOrder 2
+        //
+        // Template:
+        // TestingFailed.cshtml
+        // ---------------------------------------------------------
+
+
+        public async Task SendTestingFailedNotification()
+        {
+            try
+            {
+                Console.WriteLine(
+                    "[TestingFailed] Starting notification process.");
+
+                // Retrieve failed testing approvals and both developer assignments.
+                var query = @"
+            SELECT
+                testingApproval.ApprovalID,
+                testingApproval.CRID,
+                testingApproval.StepID AS TestingStepID,
+                testingApproval.AssignedTo AS TesterAssignedTo,
+                testingApproval.Comments,
+                testingApproval.ApprovalDate,
+
+                documentationDeveloper.AssignedTo
+                    AS DeveloperDocumentationAssignedTo,
+
+                implementationDeveloper.AssignedTo
+                    AS DeveloperImplementationAssignedTo
+
+            FROM CRManagementDB.dbo.Approval testingApproval
+
+            INNER JOIN CRManagementDB.dbo.WorkflowStep testingStep
+                ON testingStep.StepID = testingApproval.StepID
+
+            -- Latest active StepOrder 2 developer assignment.
+            OUTER APPLY
+            (
+                SELECT TOP 1
+                    devApproval.AssignedTo
+                FROM CRManagementDB.dbo.Approval devApproval
+                INNER JOIN CRManagementDB.dbo.WorkflowStep devStep
+                    ON devStep.StepID = devApproval.StepID
+                WHERE devApproval.CRID = testingApproval.CRID
+                  AND devStep.StepOrder = @DeveloperDocumentationStepOrder
+                  AND devStep.WorkflowID = @WorkflowID
+                  AND devStep.Active = 1
+                  AND devApproval.Active = 1
+                  AND devApproval.AssignedTo IS NOT NULL
+                ORDER BY
+                    devApproval.AssignedDate DESC,
+                    devApproval.ApprovalID DESC
+            ) documentationDeveloper
+
+            -- Latest active StepOrder 7 developer assignment.
+            OUTER APPLY
+            (
+                SELECT TOP 1
+                    devApproval.AssignedTo
+                FROM CRManagementDB.dbo.Approval devApproval
+                INNER JOIN CRManagementDB.dbo.WorkflowStep devStep
+                    ON devStep.StepID = devApproval.StepID
+                WHERE devApproval.CRID = testingApproval.CRID
+                  AND devStep.StepOrder = @DeveloperImplementationStepOrder
+                  AND devStep.WorkflowID = @WorkflowID
+                  AND devStep.Active = 1
+                  AND devApproval.Active = 1
+                  AND devApproval.AssignedTo IS NOT NULL
+                ORDER BY
+                    devApproval.AssignedDate DESC,
+                    devApproval.ApprovalID DESC
+            ) implementationDeveloper
+
+            WHERE testingStep.StepOrder = @TestingStepOrder
+              AND testingStep.WorkflowID = @WorkflowID
+              AND testingStep.Active = 1
+              AND testingApproval.IsApproved = 0
+              AND testingApproval.Active = 1
+
+              -- At least one developer must be assigned.
+              AND
+              (
+                    documentationDeveloper.AssignedTo IS NOT NULL
+                    OR implementationDeveloper.AssignedTo IS NOT NULL
+              )";
+
+                var parameters = new DynamicParameters();
+
+                parameters.Add("@TestingStepOrder", TestingStepOrder);
+                parameters.Add(
+                    "@DeveloperDocumentationStepOrder",
+                    DeveloperDocumentationStepOrder);
+                parameters.Add(
+                    "@DeveloperImplementationStepOrder",
+                    DeveloperImplementationStepOrder);
+                parameters.Add("@WorkflowID", WorkflowID);
+
+                var table = _connectionService.ReturnWithPara(
+                    query,
+                    parameters);
+
+                var failedTestingRows = table.AsEnumerable()
+                    .Select(row => new TestingFailedRow
+                    {
+                        ApprovalID = Convert.ToInt32(row["ApprovalID"]),
+                        CRID = Convert.ToInt32(row["CRID"]),
+                        TestingStepID = Convert.ToInt32(row["TestingStepID"]),
+
+                        TesterAssignedTo = row["TesterAssignedTo"] == DBNull.Value
+                            ? (int?)null
+                            : Convert.ToInt32(row["TesterAssignedTo"]),
+
+                        DeveloperDocumentationAssignedTo =
+                            row["DeveloperDocumentationAssignedTo"] == DBNull.Value
+                                ? (int?)null
+                                : Convert.ToInt32(
+                                    row["DeveloperDocumentationAssignedTo"]),
+
+                        DeveloperImplementationAssignedTo =
+                            row["DeveloperImplementationAssignedTo"] == DBNull.Value
+                                ? (int?)null
+                                : Convert.ToInt32(
+                                    row["DeveloperImplementationAssignedTo"]),
+
+                        Comments = row["Comments"] == DBNull.Value
+                            ? null
+                            : row["Comments"].ToString(),
+
+                        ApprovalDate = row["ApprovalDate"] == DBNull.Value
+                            ? (DateTime?)null
+                            : Convert.ToDateTime(row["ApprovalDate"])
+                    })
+                    .ToList();
+
+                Console.WriteLine(
+                    $"[TestingFailed] Failed testing records found: {failedTestingRows.Count}");
+
+                if (!failedTestingRows.Any())
+                {
+                    Console.WriteLine(
+                        "[TestingFailed] No failed testing records found.");
+                    return;
+                }
+
+                // Get all related Change Requests.
+                var crIds = failedTestingRows
+                    .Select(x => x.CRID)
+                    .Distinct()
+                    .ToList();
+
+                var crLookup = GetChangeRequests(crIds);
+
+                // Collect both developer assignments, tester and requester.
+                var allUserNames = failedTestingRows
+                    .SelectMany(x => new[]
+                    {
+                x.DeveloperDocumentationAssignedTo,
+                x.DeveloperImplementationAssignedTo,
+                x.TesterAssignedTo
+                    })
+                    .Where(x => x.HasValue && x.Value > 0)
+                    .Select(x => x.Value.ToString())
+                    .Union(
+                        crLookup.Values
+                            .Select(x => x.UserName)
+                            .Where(x => !string.IsNullOrWhiteSpace(x)),
+                        StringComparer.OrdinalIgnoreCase)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                var userLookup = GetUsers(allUserNames);
+
+                var priorityLookup = GetPriorities();
+                var moduleLookup = GetModules();
+                var divisionLookup = GetDivisions();
+
+                foreach (var approval in failedTestingRows)
+                {
+                    try
+                    {
+                        Console.WriteLine(
+                            $"[TestingFailed] Processing CRID={approval.CRID}, " +
+                            $"ApprovalID={approval.ApprovalID}");
+
+                        if (!crLookup.TryGetValue(
+                                approval.CRID,
+                                out var cr))
+                        {
+                            Console.WriteLine(
+                                $"[TestingFailed] Change Request not found: {approval.CRID}");
+                            continue;
+                        }
+
+                        // Build a unique recipient list.
+                        // If the same employee is assigned to both steps,
+                        // only one email will be sent.
+                        var developerRecipients = new[]
+                        {
+                    approval.DeveloperDocumentationAssignedTo,
+                    approval.DeveloperImplementationAssignedTo
+                }
+                        .Where(x => x.HasValue && x.Value > 0)
+                        .Select(x => x.Value)
+                        .Distinct()
+                        .ToList();
+
+                        if (!developerRecipients.Any())
+                        {
+                            Console.WriteLine(
+                                $"[TestingFailed] No developer assignments found for CRID={approval.CRID}");
+                            continue;
+                        }
+
+                        foreach (var developerEmpNo in developerRecipients)
+                        {
+                            try
+                            {
+                                var developerUserName =
+                                    developerEmpNo.ToString();
+
+                                // Get developer details.
+                                if (!userLookup.TryGetValue(
+                                        developerUserName,
+                                        out var developerUser) ||
+                                    string.IsNullOrWhiteSpace(developerUser.Email))
+                                {
+                                    Console.WriteLine(
+                                        $"[TestingFailed] Developer email not found: {developerUserName}");
+                                    continue;
+                                }
+
+                                // Check whether this developer has already received
+                                // the TestingFailed notification for this CR.
+                                if (IsNotificationAlreadySent(
+                                        approval.CRID,
+                                        developerEmpNo,
+                                        approval.TestingStepID,
+                                        "TestingFailed"))
+                                {
+                                    Console.WriteLine(
+                                        $"[TestingFailed] Already notified. " +
+                                        $"CRID={approval.CRID}, " +
+                                        $"Developer={developerEmpNo}");
+
+                                    continue;
+                                }
+
+                                // Populate Change Request display properties.
+                                PopulateChangeRequest(
+                                    cr,
+                                    userLookup,
+                                    priorityLookup,
+                                    moduleLookup,
+                                    divisionLookup);
+
+                                cr.ApproverUserName =
+                                    $"{developerUser.UserName} - {developerUser.FullName}";
+
+                                // Prepare email.
+                                var emailRequest = new EmailRequest
+                                {
+                                    To = developerUser.Email,
+
+                                    Subject =
+                                        "CR Management System | QA Testing Unsuccessful - Developer Corrections Required",
+
+                                    TemplateName = TestingFailedTemplate,
+
+                                    Model = approval.CRID,
+
+                                    CrModel = cr
+                                };
+
+                                Console.WriteLine(
+                                    $"[TestingFailed] Sending email to " +
+                                    $"{developerUser.Email} (Employee No: {developerEmpNo})");
+
+                                // Send email.
+                                await _emailService.SendAsync(emailRequest);
+
+                                // Log only after successful sending.
+                                InsertEmailNotification(
+                                    approval.CRID,
+                                    developerEmpNo,
+                                    approval.TestingStepID,
+                                    developerUser.Email,
+                                    "TestingFailed");
+
+                                Console.WriteLine(
+                                    $"[TestingFailed] Email sent successfully. " +
+                                    $"CRID={approval.CRID}, " +
+                                    $"ApprovalID={approval.ApprovalID}, " +
+                                    $"Recipient={developerUser.Email}");
+                            }
+                            catch (Exception ex)
+                            {
+                                Console.WriteLine(
+                                    $"[TestingFailed] Failed for developer " +
+                                    $"{developerEmpNo}, CRID={approval.CRID}: {ex}");
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine(
+                            $"[TestingFailed] Error for ApprovalID={approval.ApprovalID}: {ex}");
+                    }
+                }
+
+                Console.WriteLine(
+                    "[TestingFailed] Notification process completed.");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(
+                    $"[TestingFailed] General error: {ex}");
+            }
+        }
+
 
         // ---------------------------------------------------------
         // 5. ASSIGNED NOTIFICATION METHODS

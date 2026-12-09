@@ -1,5 +1,4 @@
-﻿
-using Microsoft.AspNetCore.Http;
+﻿using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using VF_CR_Management_System.Business.Authentication;
@@ -125,6 +124,14 @@ namespace VF_CR_Management_System.EmailService
                 await RunJobAsync(
                     "QA Testing Passed Notification",
                     emailService.SendTestingPassedNotification);
+
+                // QA Testing Failed notification.
+                // Condition: StepOrder = 3 AND IsApproved = 0.
+                // Recipient: Developer assigned at StepOrder 2.
+                // Template: TestingFailed.cshtml.
+                await RunJobAsync(
+                    "QA Testing Failed Notification",
+                    emailService.SendTestingFailedNotification);
 
                 // Division Head rejection notification.
                 await RunJobAsync(
