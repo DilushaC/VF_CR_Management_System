@@ -235,7 +235,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 var request = new EmailRequest
                 {
                     To = AssignToUser.Email,
-                    Subject = "Test Subject",
+                    Subject = "Change Request | Divisional Head Approval - Notification",
                     TemplateName = "DivisionHeadApproval",
                     ccEmailsModel = ccEmails,
                     Model = newCrId,
@@ -757,37 +757,55 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empId, "Update");
 
-            var cr = GetChangeRequest(Convert.ToInt32(crId));
-
-            var RequestedUser = GetUser(empId);
-            var AssignToUser = GetUser(Convert.ToString(approverId));
-
-            cr.RequestedBy = RequestedUser.FullName;
-            cr.ApproverUserName = AssignToUser.FullName;
-
-            if (cr == null)
+            // Send email only when the Change Request is submitted
+            if (isSubmit)
             {
-                Console.WriteLine(
-                    $"[Reminder] Change Request not found: {crId}");
-                return false;
-            }
+                var cr = GetChangeRequest(crId);
 
-            List<string> ccEmails = new List<string>
-                    {
+                if (cr == null)
+                {
+                    Console.WriteLine(
+                        $"[Update] Change Request not found: {crId}");
+                    return false;
+                }
+
+                var requestedUser = GetUser(empId);
+                var assignToUser = GetUser(Convert.ToString(approverId));
+
+                if (requestedUser == null)
+                {
+                    Console.WriteLine($"[Update] Requester not found: {empId}");
+                    return false;
+                }
+
+                if (assignToUser == null)
+                {
+                    Console.WriteLine($"[Update] Approver not found: {approverId}");
+                    return false;
+                }
+
+                cr.RequestedBy = requestedUser.FullName;
+                cr.ApproverUserName = assignToUser.FullName;
+
+                List<string> ccEmails = new List<string>
+                {
                     "dilushac@vallibelfinance.com",
                     "nipunish@vallibelfinance.com"
                 };
-            var request = new EmailRequest
-            {
-                To = AssignToUser.Email,
-                Subject = "Test Subject",
-                TemplateName = "DivisionHeadApproval",
-                ccEmailsModel = ccEmails,
-                Model = crId,
-                CrModel = cr
-            };
 
-            await _emailService.SendAsync(request);
+                var request = new EmailRequest
+                {
+                    To = assignToUser.Email,
+                    Subject = "Change Request | Divisional Head Approval - Notification",
+                    TemplateName = "DivisionHeadApproval",
+                    ccEmailsModel = ccEmails,
+                    Model = crId,
+                    CrModel = cr
+                };
+
+                await _emailService.SendAsync(request);
+            }
+
             return true;
         }
         private static bool IsDuplicateCrNumberError(Exception ex)
@@ -958,11 +976,47 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             if (approveSuccess)
             {
-                // Best-effort notifications; NotifyAssessmentAssignedAsync /
-                // NotifyTesterAssignedAsync swallow their own exceptions so a mail
-                // failure can never fail CR approval.
-                await _approvalNotifier.NotifyAssessmentAssignedAsync(crId, assessmentApprovalId, approverId);
-                await _approvalNotifier.NotifyTesterAssignedAsync(crId, testingApprovalId, testerId);
+                var cr = GetChangeRequest(crId);
+
+                if (cr == null)
+                {
+                    Console.WriteLine(
+                        $"[Approve] Change Request not found: {crId}");
+                    return false;
+                }
+
+                // Get StepOrder 2 assigned user only
+                var assignedToUser = GetUser(Convert.ToString(approverId));
+
+                if (assignedToUser == null)
+                {
+                    Console.WriteLine(
+                        $"[Approve] StepOrder 2 assigned user not found: {approverId}");
+                    return false;
+                }
+
+                var requestedUser = GetUser(approvedByEmpId);
+
+                cr.RequestedBy = requestedUser?.FullName ?? "";
+                cr.ApproverUserName = assignedToUser.FullName;
+
+                List<string> ccEmails = new List<string>
+                {
+                    "dilushac@vallibelfinance.com",
+                    "nipunish@vallibelfinance.com"
+                };
+
+                var request = new EmailRequest
+                {
+                    To = assignedToUser.Email,
+                    Subject = "CR Management System | Developer Documentation Assigned - Notification",
+                    TemplateName = "DeveloperDocumentation",
+                    ccEmailsModel = ccEmails,
+                    Model = crId,
+                    CrModel = cr
+                };
+
+                await _emailService.SendAsync(request);
             }
 
             return approveSuccess;
