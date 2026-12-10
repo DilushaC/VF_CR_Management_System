@@ -3984,9 +3984,13 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             return true;
         }
 
-        public async Task<bool> ProceedToDevelopmentAsync(int crId, string uatLink, string empNo)
+
+
+        public async Task<bool> ProceedToDevelopmentAsync(
+            int crId,
+            string uatLink,
+            string empNo)
         {
-            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
 
@@ -3997,109 +4001,322 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 throw new ArgumentException("Employee number is required.");
 
             uatLink = uatLink.Trim();
+            empNo = empNo.Trim();
+
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
 
             const string sql = @"
+                SET NOCOUNT ON;
+
                 DECLARE @WorkflowID INT = (
-                    SELECT TOP 1 WorkflowID FROM [CRManagementDB].[dbo].[Workflow]
-                    WHERE WorkflowName = 'Development CR Workflow' AND Active = 1);
+                    SELECT TOP 1 WorkflowID
+                    FROM [CRManagementDB].[dbo].[Workflow]
+                    WHERE WorkflowName = 'Development CR Workflow'
+                      AND Active = 1
+                );
 
                 DECLARE @DevImplStepID INT = (
-                    SELECT TOP 1 StepID FROM [CRManagementDB].[dbo].[WorkflowStep]
-                    WHERE StepOrder = 7 AND WorkflowID = @WorkflowID AND Active = 1);
+                    SELECT TOP 1 StepID
+                    FROM [CRManagementDB].[dbo].[WorkflowStep]
+                    WHERE StepOrder = 7
+                      AND WorkflowID = @WorkflowID
+                      AND Active = 1
+                );
 
                 DECLARE @TestingStepID INT = (
-                    SELECT TOP 1 StepID FROM [CRManagementDB].[dbo].[WorkflowStep]
-                    WHERE StepOrder = 3 AND WorkflowID = @WorkflowID AND Active = 1);
+                    SELECT TOP 1 StepID
+                    FROM [CRManagementDB].[dbo].[WorkflowStep]
+                    WHERE StepOrder = 3
+                      AND WorkflowID = @WorkflowID
+                      AND Active = 1
+                );
 
                 DECLARE @DevReturnStatusID INT = (
-                    SELECT TOP 1 StatusID FROM [CRManagementDB].[dbo].[CRStatus]
-                    WHERE StatusName = 'DevReturn' AND Active = 1);
+                    SELECT TOP 1 StatusID
+                    FROM [CRManagementDB].[dbo].[CRStatus]
+                    WHERE StatusName = 'DevReturn'
+                      AND Active = 1
+                );
 
-                IF @WorkflowID IS NULL OR @DevImplStepID IS NULL OR @TestingStepID IS NULL OR @DevReturnStatusID IS NULL
+                IF @WorkflowID IS NULL
+                   OR @DevImplStepID IS NULL
+                   OR @TestingStepID IS NULL
+                   OR @DevReturnStatusID IS NULL
                 BEGIN
-                    SELECT CAST(0 AS BIT) AS Success;
+                    SELECT CAST(0 AS BIT);
                     RETURN;
-                END
+                END;
 
-                -- The currently OPEN Developer Implementation approval row for this developer
-                -- (the one waiting on them right now — not any earlier, already-approved row).
+                -- Get the current pending Developer Implementation approval.
                 DECLARE @ApprovalID INT = (
-                    SELECT TOP 1 ApprovalID FROM [CRManagementDB].[dbo].[Approval]
-                    WHERE CRID = @CRID AND StepID = @DevImplStepID AND AssignedTo = @EmpNo
-                      AND IsApproved IS NULL AND Active = 1
-                    ORDER BY ApprovalID DESC);
+                    SELECT TOP 1 ApprovalID
+                    FROM [CRManagementDB].[dbo].[Approval]
+                    WHERE CRID = @CRID
+                      AND StepID = @DevImplStepID
+                      AND AssignedTo = @EmpNo
+                      AND IsApproved IS NULL
+                      AND Active = 1
+                    ORDER BY ApprovalID DESC
+                );
 
                 IF @ApprovalID IS NULL
                 BEGIN
-                    SELECT CAST(0 AS BIT) AS Success;
+                    SELECT CAST(0 AS BIT);
                     RETURN;
-                END
+                END;
 
-                -- Who should get the new Testing step: same tester as the most recent
-                -- Testing approval row for this CR (whether that row is still open or was
-                -- already resolved/returned), so it goes back to the same QA person.
+                -- Get the previously assigned tester.
                 DECLARE @TesterAssignedTo NVARCHAR(100) = (
                     SELECT TOP 1 AssignedTo
                     FROM [CRManagementDB].[dbo].[Approval]
-                    WHERE CRID = @CRID AND StepID = @TestingStepID AND Active = 1 AND ApprovalDate IS NOT NULL
-                    ORDER BY ApprovalID DESC);
+                    WHERE CRID = @CRID
+                      AND StepID = @TestingStepID
+                      AND Active = 1
+                      AND ApprovalDate IS NOT NULL
+                    ORDER BY ApprovalID DESC
+                );
 
-                --IF @TesterAssignedTo IS NULL
-                --BEGIN
-                --    SELECT CAST(0 AS BIT) AS Success;
-               --     RETURN;
-               -- END
+                BEGIN TRY
 
-                BEGIN TRANSACTION;
+                    BEGIN TRANSACTION;
 
-                -- Close out this Developer Implementation step as approved.
-                UPDATE [CRManagementDB].[dbo].[Approval]
-                SET IsApproved = 1,
-                    ApprovalDate = @Now,
-                    Comments = 'UAT Link Uploaded'
-                WHERE ApprovalID = @ApprovalID;
+                    -- Close Developer Implementation approval.
+                    UPDATE [CRManagementDB].[dbo].[Approval]
+                    SET IsApproved = 1,
+                        ApprovalDate = @Now,
+                        Comments = 'UAT Link Uploaded'
+                    WHERE ApprovalID = @ApprovalID
+                      AND IsApproved IS NULL
+                      AND Active = 1;
 
+                    IF @@ROWCOUNT = 0
+                    BEGIN
+                        ROLLBACK TRANSACTION;
+                        SELECT CAST(0 AS BIT);
+                        RETURN;
+                    END;
 
+                    -- Create a new Testing approval for the existing tester.
+                    IF @TesterAssignedTo IS NOT NULL
+                    BEGIN
+                        INSERT INTO [CRManagementDB].[dbo].[Approval]
+                            (
+                                CRID,
+                                StepID,
+                                AssignedBy,
+                                AssignedTo,
+                                AssignedDate,
+                                Active
+                            )
+                        VALUES
+                            (
+                                @CRID,
+                                @TestingStepID,
+                                @EmpNo,
+                                @TesterAssignedTo,
+                                @Now,
+                                1
+                            );
+                    END;
 
-                -- Open a new Testing approval row, assigned back to the same tester.
-                IF @TesterAssignedTo IS NOT NULL
-                BEGIN
-                    INSERT INTO [CRManagementDB].[dbo].[Approval]
-                        (CRID, StepID, AssignedBy, AssignedTo, AssignedDate, Active)
+                    -- Create a new Testing cycle.
+                    INSERT INTO [CRManagementDB].[dbo].[Testing]
+                        (
+                            CRID,
+                            TestCycleNumber,
+                            TestResult,
+                            UATLink,
+                            TestingDate,
+                            Active,
+                            IsPassed,
+                            ReturnedFrom
+                        )
                     VALUES
-                        (@CRID, @TestingStepID, @EmpNo, @TesterAssignedTo, @Now, 1);
-                END
+                        (
+                            @CRID,
+                            (
+                                SELECT ISNULL(MAX(TestCycleNumber), 0) + 1
+                                FROM [CRManagementDB].[dbo].[Testing]
+                                WHERE CRID = @CRID
+                            ),
+                            NULL,
+                            @UATLink,
+                            NULL,
+                            1,
+                            NULL,
+                            NULL
+                        );
 
+                    -- Update Change Request status.
+                    UPDATE [CRManagementDB].[dbo].[ChangeRequest]
+                    SET StatusID = @DevReturnStatusID
+                    WHERE CRID = @CRID
+                      AND Active = 1;
 
+                    IF @@ROWCOUNT = 0
+                    BEGIN
+                        ROLLBACK TRANSACTION;
+                        SELECT CAST(0 AS BIT);
+                        RETURN;
+                    END;
 
-                -- Open a new Testing cycle record for the tester to fill in.
-                INSERT INTO [CRManagementDB].[dbo].[Testing]
-                    (CRID, TestCycleNumber, TestResult, UATLink, TestingDate, Active, IsPassed, ReturnedFrom)
-                VALUES
-                    (@CRID,
-                     (SELECT ISNULL(MAX(TestCycleNumber), 0) + 1 FROM [CRManagementDB].[dbo].[Testing] WHERE CRID = @CRID),
-                     NULL, @UATLink, NULL, 1, NULL, NULL);
+                    COMMIT TRANSACTION;
 
-                UPDATE [CRManagementDB].[dbo].[ChangeRequest]
-                SET StatusID = @DevReturnStatusID
-                WHERE CRID = @CRID AND Active = 1;
+                    SELECT CAST(1 AS BIT);
 
-                COMMIT TRANSACTION;
+                END TRY
+                BEGIN CATCH
 
-                SELECT CAST(1 AS BIT) AS Success;";
+                    IF @@TRANCOUNT > 0
+                        ROLLBACK TRANSACTION;
+
+                    THROW;
+
+                END CATCH;
+            ";
 
             var parameters = new DynamicParameters();
+
             parameters.Add("@CRID", crId);
             parameters.Add("@EmpNo", empNo);
             parameters.Add("@UATLink", uatLink);
             parameters.Add("@Now", DateTime.Now);
 
             var success = _connectionService.ExecuteScalar(sql, parameters);
-            bool proceedToDevelopmentResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
 
-            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "ProceedToDevelopment");
-            return proceedToDevelopmentResult;
+            bool proceedToDevelopmentResult =
+                success != null &&
+                success != DBNull.Value &&
+                Convert.ToBoolean(success);
+
+            if (!proceedToDevelopmentResult)
+                return false;
+
+            // Write audit records after successful database transaction.
+            WriteRelatedTableAuditChanges(
+                relatedAuditBefore,
+                crId,
+                empNo,
+                "ProceedToDevelopment"
+            );
+
+            // Retrieve Change Request details.
+            var cr = GetChangeRequest(crId);
+
+            if (cr == null)
+            {
+                throw new InvalidOperationException(
+                    $"Change Request not found: {crId}");
+            }
+
+            // StepOrder 6 AssignedTo = RequestedBy
+            // StepOrder 3 AssignedTo = ApproverUserName
+            const string getAssignedUsersSql = @"
+                SELECT
+                    (
+                        SELECT TOP 1 A.AssignedTo
+                        FROM [CRManagementDB].[dbo].[Approval] A
+                        INNER JOIN [CRManagementDB].[dbo].[WorkflowStep] WS
+                            ON WS.StepID = A.StepID
+                        INNER JOIN [CRManagementDB].[dbo].[Workflow] W
+                            ON W.WorkflowID = WS.WorkflowID
+                        WHERE A.CRID = @CRID
+                          AND WS.StepOrder = 6
+                          AND W.WorkflowName = 'Development CR Workflow'
+                          AND WS.Active = 1
+                          AND W.Active = 1
+                          AND A.Active = 1
+                          AND A.AssignedTo IS NOT NULL
+                        ORDER BY A.ApprovalID DESC
+                    ) AS RequestedByUserID,
+
+                    (
+                        SELECT TOP 1 A.AssignedTo
+                        FROM [CRManagementDB].[dbo].[Approval] A
+                        INNER JOIN [CRManagementDB].[dbo].[WorkflowStep] WS
+                            ON WS.StepID = A.StepID
+                        INNER JOIN [CRManagementDB].[dbo].[Workflow] W
+                            ON W.WorkflowID = WS.WorkflowID
+                        WHERE A.CRID = @CRID
+                          AND WS.StepOrder = 3
+                          AND W.WorkflowName = 'Development CR Workflow'
+                          AND WS.Active = 1
+                          AND W.Active = 1
+                          AND A.Active = 1
+                          AND A.AssignedTo IS NOT NULL
+                        ORDER BY A.ApprovalID DESC
+                    ) AS ApproverUserID;
+            ";
+
+            var assignedParams = new DynamicParameters();
+            assignedParams.Add("@CRID", crId);
+
+            var assignedTable = _connectionService.ReturnWithPara(
+                getAssignedUsersSql,
+                assignedParams
+            );
+
+            if (assignedTable == null || assignedTable.Rows.Count == 0)
+            {
+                throw new InvalidOperationException(
+                    $"Unable to retrieve StepOrder 6 and StepOrder 3 users for CR: {crId}");
+            }
+
+            string requestedByUserId =
+                assignedTable.Rows[0]["RequestedByUserID"]?.ToString();
+
+            string approverUserId =
+                assignedTable.Rows[0]["ApproverUserID"]?.ToString();
+
+            if (string.IsNullOrWhiteSpace(requestedByUserId) ||
+                string.IsNullOrWhiteSpace(approverUserId))
+            {
+                throw new InvalidOperationException(
+                    $"StepOrder 6 or StepOrder 3 AssignedTo user is missing for CR: {crId}");
+            }
+
+            // Retrieve user details.
+            var requestedByUser = GetUser(requestedByUserId);
+            var approverUser = GetUser(approverUserId);
+
+            if (requestedByUser == null || approverUser == null)
+            {
+                throw new InvalidOperationException(
+                    $"Unable to retrieve user details for CR: {crId}");
+            }
+
+            if (string.IsNullOrWhiteSpace(approverUser.Email))
+            {
+                throw new InvalidOperationException(
+                    $"Email address is missing for StepOrder 3 user: {approverUserId}");
+            }
+
+            // Populate email template model.
+            cr.RequestedBy = requestedByUser.FullName;
+            cr.ApproverUserName = approverUser.FullName;
+
+            List<string> ccEmails = new List<string>
+            {
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
+            };
+
+            // Send notification to StepOrder 3 AssignedTo user.
+            var request = new EmailRequest
+            {
+                To = approverUser.Email,
+                Subject = "CR Management System | UAT Link Uploaded",
+                TemplateName = "TesterAssignment",
+                ccEmailsModel = ccEmails,
+                Model = crId,
+                CrModel = cr
+            };
+
+            await _emailService.SendAsync(request);
+
+            return true;
         }
+
         public async Task<bool> ReturnToQAAsync(int crId, string reason, string empNo)
         {
             var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
