@@ -76,7 +76,7 @@
                             </table>
 
                             <p style="font-size:14px;color:#33272a;line-height:1.7;margin:23px 0 12px;">
-                                Dear <strong>Head of Department</strong>,
+                                Dear <strong>@Model.ApproverUserName</strong>,
                             </p>
 
                             <p style="font-size:14px;color:#66575a;line-height:1.8;margin:0 0 22px;">
@@ -88,71 +88,43 @@
                                 CHANGE REQUEST DETAILS
                             </h3>
 
-                            <!-- CHANGE REQUEST DETAILS -->
+                            <!-- DETAILS TABLE -->
                             <table width="100%" cellpadding="0" cellspacing="0" border="0"
                                    style="border-collapse:collapse;border:1px solid #eadcdc;">
 
-                                <tr style="background-color:#fbf5f5;">
-                                    <th align="left" width="38%" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;">
-                                        CR Number
-                                    </th>
-                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">
-                                        @Model.CRNumber
-                                    </td>
+                                <tr style="background-color:#fbf5f5;" bgcolor="#fbf5f5">
+                                    <th align="left" width="38%" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;font-family:Arial,Helvetica,sans-serif;">CR Number</th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;font-family:Arial,Helvetica,sans-serif;">@Model.CRNumber</td>
                                 </tr>
 
                                 <tr>
-                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;background-color:#ffffff;">
-                                        Change Title
-                                    </th>
-                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">
-                                        @Model.ChangeTitle
-                                    </td>
+                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;background:#ffffff;font-family:Arial,Helvetica,sans-serif;">Change Title</th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;font-family:Arial,Helvetica,sans-serif;">@Model.ChangeTitle</td>
                                 </tr>
 
-                                <tr style="background-color:#fbf5f5;">
-                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;">
-                                        Requested By
-                                    </th>
-                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">
-                                        @Model.RequestedBy
-                                    </td>
+                                <tr style="background-color:#fbf5f5;" bgcolor="#fbf5f5">
+                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;font-family:Arial,Helvetica,sans-serif;">Requested By</th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;font-family:Arial,Helvetica,sans-serif;">@Model.RequestedBy</td>
                                 </tr>
 
                                 <tr>
-                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;background-color:#ffffff;">
-                                        Division
-                                    </th>
-                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">
-                                        @Model.Division
-                                    </td>
+                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;background:#ffffff;font-family:Arial,Helvetica,sans-serif;">Division</th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;font-family:Arial,Helvetica,sans-serif;">@Model.Division</td>
                                 </tr>
 
-                                <tr style="background-color:#fbf5f5;">
-                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;">
-                                        Module
-                                    </th>
-                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">
-                                        @Model.Module
-                                    </td>
+                                <tr style="background-color:#fbf5f5;" bgcolor="#fbf5f5">
+                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;font-family:Arial,Helvetica,sans-serif;">Module</th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;font-family:Arial,Helvetica,sans-serif;">@Model.Module</td>
                                 </tr>
 
                                 <tr>
-                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;background-color:#ffffff;">
-                                        Priority
-                                    </th>
-                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">
-                                        @Model.Priority
-                                    </td>
+                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;background:#ffffff;font-family:Arial,Helvetica,sans-serif;">Priority</th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;font-family:Arial,Helvetica,sans-serif;">@Model.Priority</td>
                                 </tr>
 
-                                <tr style="background-color:#fbf5f5;">
-                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;">
-                                        Requested Date
-                                    </th>
-                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;">
-                                        @(Model.RequestedDate.ToString("dd MMM yyyy"))
-                                    </td>
+                                <tr style="background-color:#fbf5f5;" bgcolor="#fbf5f5">
+                                    <th align="left" style="padding:12px 13px;color:#5c1020;font-size:13px;border:1px solid #eadcdc;font-family:Arial,Helvetica,sans-serif;">Requested Date</th>
+                                    <td style="padding:12px 13px;color:#35272a;font-size:13px;border:1px solid #eadcdc;font-family:Arial,Helvetica,sans-serif;">@Model.RequestedDate.ToString("dd MMM yyyy")</td>
                                 </tr>
 
                             </table>
@@ -184,25 +156,7 @@
                             <table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:28px;">
                                 <tr>
                                     <td align="center">
-
-                                        <!-- Outlook-compatible button -->
-                                        <!-- Replace CRMS URL with your actual CRMS URL -->
-                                        <!--[if mso]>
-                                        <v:roundrect xmlns:v="urn:schemas-microsoft-com:vml"
-                                                     xmlns:w="urn:schemas-microsoft-com:office:word"
-                                                     href="[CRMS URL]"
-                                                     style="height:48px;v-text-anchor:middle;width:340px;"
-                                                     arcsize="10%"
-                                                     strokecolor="#5c1020"
-                                                     fillcolor="#5c1020">
-                                            <w:anchorlock/>
-                                            <center style="color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:13px;font-weight:bold;">
-                                                REVIEW &amp; FINAL APPROVE CHANGE REQUEST
-                                            </center>
-                                        </v:roundrect>
-                                        <![endif]-->
-                                        <!--[if !mso]><!-->
-                                        <a href="[CRMS URL]"
+                                        <a href="https://crms_uat.vallibelfinance.com:50060/"
                                            style="display:inline-block;background-color:#5c1020;color:#ffffff;text-decoration:none;padding:14px 28px;border-radius:6px;font-size:13px;font-weight:bold;border-bottom:3px solid #f0b24a;">
                                             REVIEW &amp; FINAL APPROVE CHANGE REQUEST &nbsp; →
                                         </a>

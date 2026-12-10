@@ -1,5 +1,4 @@
-﻿
-using Dapper;
+﻿using Dapper;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -59,8 +58,7 @@ namespace VF_CR_Management_System.EmailService
             public int ApprovalID { get; set; }
             public int CRID { get; set; }
             public int StepID { get; set; }
-            public int AssignedBy { get; set; }
-            public int AssignedTo { get; set; }
+            public int DivisionHeadAssignedTo { get; set; }
             public DateTime? ApprovalDate { get; set; }
         }
 
@@ -69,15 +67,9 @@ namespace VF_CR_Management_System.EmailService
             public int ApprovalID { get; set; }
             public int CRID { get; set; }
             public int TestingStepID { get; set; }
-
             public int? TesterAssignedTo { get; set; }
-
-            public int? DeveloperDocumentationAssignedTo { get; set; }
-
             public int? DeveloperImplementationAssignedTo { get; set; }
-
             public string Comments { get; set; }
-
             public DateTime? ApprovalDate { get; set; }
         }
 
@@ -86,7 +78,6 @@ namespace VF_CR_Management_System.EmailService
             public int ApprovalID { get; set; }
             public int CRID { get; set; }
             public int SecurityStepID { get; set; }
-            public int SecurityAssignedTo { get; set; }
             public int DeveloperAssignedTo { get; set; }
             public string Comments { get; set; }
             public DateTime? ApprovalDate { get; set; }
@@ -95,13 +86,9 @@ namespace VF_CR_Management_System.EmailService
         private class FinalApprovalRow
         {
             public int ApprovalID { get; set; }
-
             public int CRID { get; set; }
-
             public int DivisionHeadTestingStepID { get; set; }
-
             public int FinalApproverAssignedTo { get; set; }
-
             public DateTime? ApprovalDate { get; set; }
         }
 
@@ -152,15 +139,11 @@ namespace VF_CR_Management_System.EmailService
 
         private const int WorkflowID = 3;
 
-        // Pending approval templates.
-        // StepOrder 3 remains TesterAssignment because this is
-        // the notification sent when a tester is assigned.
         private static readonly Dictionary<int, string> StepTemplateMap =
             new Dictionary<int, string>
             {
                 { 1, "DivisionHeadApproval" },
                 { 2, "DeveloperDocumentation" },
-                //{ 3, "TesterAssignment" },
                 { 4, "DivisionHeadDevDocsApproval" },
                 { 5, "ISOfficerApprovalRequest" },
                 { 6, "DivisionHeadSecurityApproval" },
@@ -182,7 +165,7 @@ namespace VF_CR_Management_System.EmailService
         private const string SuccessfullyDeployedTemplate = "ReleaseClosure";
 
         // ---------------------------------------------------------
-        // 1. SEND PENDING APPROVAL REMINDERS
+        // 1. PENDING APPROVAL REMINDERS
         // ---------------------------------------------------------
 
         public async Task SendReminder1()
@@ -208,7 +191,8 @@ namespace VF_CR_Management_System.EmailService
                       AND a.Active = 1
                       AND ws.Active = 1
                       AND ws.WorkflowID = @WorkflowID
-                      AND a.AssignedTo IS NOT NULL";
+                      AND a.AssignedTo IS NOT NULL
+                      AND a.AssignedTo > 0";
 
                 var parameters = new DynamicParameters();
                 parameters.Add("@WorkflowID", WorkflowID);
@@ -223,8 +207,7 @@ namespace VF_CR_Management_System.EmailService
                         StepID = Convert.ToInt32(row["StepID"]),
                         StepOrder = Convert.ToInt32(row["StepOrder"]),
                         AssignedBy = row["AssignedBy"] == DBNull.Value
-                            ? 0
-                            : Convert.ToInt32(row["AssignedBy"]),
+                            ? 0 : Convert.ToInt32(row["AssignedBy"]),
                         AssignedTo = Convert.ToInt32(row["AssignedTo"]),
                         AssignedDate = row["AssignedDate"] == DBNull.Value
                             ? (DateTime?)null
@@ -240,21 +223,6 @@ namespace VF_CR_Management_System.EmailService
 
                 if (!pendingApprovals.Any())
                     return;
-
-                var pendingTesterApprovals = pendingApprovals
-                    .Where(x => x.StepOrder == TestingStepOrder)
-                    .ToList();
-
-                Console.WriteLine(
-                    $"[TesterAssignment] Pending StepOrder 3 approvals: {pendingTesterApprovals.Count}");
-
-                foreach (var tester in pendingTesterApprovals)
-                {
-                    Console.WriteLine(
-                        $"[TesterAssignment] ApprovalID={tester.ApprovalID}, " +
-                        $"CRID={tester.CRID}, StepID={tester.StepID}, " +
-                        $"AssignedTo={tester.AssignedTo}");
-                }
 
                 var alreadyNotified = GetAlreadyNotified(
                     pendingApprovals.Select(x => x.CRID).Distinct().ToList());
@@ -316,20 +284,17 @@ namespace VF_CR_Management_System.EmailService
                         }
 
                         PopulateChangeRequest(
-                            cr,
-                            userLookup,
-                            priorityLookup,
-                            moduleLookup,
-                            divisionLookup);
+                            cr, userLookup, priorityLookup,
+                            moduleLookup, divisionLookup);
 
-                        var templateName = StepTemplateMap[approval.StepOrder];
-                        var subject = GetApprovalEmailSubject(approval.StepOrder);
+                        cr.ApproverUserName = GetRecipientName(
+                            approval.AssignedTo, userLookup);
 
                         var request = new EmailRequest
                         {
                             To = assigneeUser.Email,
-                            Subject = subject,
-                            TemplateName = templateName,
+                            Subject = GetApprovalEmailSubject(approval.StepOrder),
+                            TemplateName = StepTemplateMap[approval.StepOrder],
                             Model = approval.CRID,
                             CrModel = cr
                         };
@@ -346,8 +311,7 @@ namespace VF_CR_Management_System.EmailService
                         Console.WriteLine(
                             $"[Reminder] Email sent. CRID={approval.CRID}, " +
                             $"ApprovalID={approval.ApprovalID}, " +
-                            $"StepOrder={approval.StepOrder}, " +
-                            $"Template={templateName}, To={assigneeUser.Email}");
+                            $"StepOrder={approval.StepOrder}, To={assigneeUser.Email}");
                     }
                     catch (Exception ex)
                     {
@@ -395,50 +359,58 @@ namespace VF_CR_Management_System.EmailService
         }
 
         // ---------------------------------------------------------
-        // 2. TESTING PASSED NOTIFICATION
-        //
-        // Condition:
-        // WorkflowStep.StepOrder = 3
-        // Approval.IsApproved = 1
-        //
-        // Recipient:
-        // Approval.AssignedBy
-        //
-        // Template:
-        // TestingPassed.cshtml
+        // 2. TESTING PASSED
+        // Trigger: Step 3 approved
+        // Recipient: Latest Step 1 AssignedTo
         // ---------------------------------------------------------
 
         public async Task SendTestingPassedNotification()
         {
             try
             {
-                Console.WriteLine(
-                    "[TestingPassed] Starting notification process.");
+                Console.WriteLine("[TestingPassed] Starting notification process.");
 
                 var query = @"
                     SELECT
-                        a.ApprovalID,
-                        a.CRID,
-                        a.StepID,
-                        a.AssignedBy,
-                        a.AssignedTo,
-                        a.ApprovalDate
-                    FROM CRManagementDB.dbo.Approval a
-                    INNER JOIN CRManagementDB.dbo.WorkflowStep ws
-                        ON ws.StepID = a.StepID
-                    WHERE ws.StepOrder = @TestingStepOrder
-                      AND ws.WorkflowID = @WorkflowID
-                      AND ws.Active = 1
-                      AND a.IsApproved = 1
-                      AND a.Active = 1
-                      AND a.AssignedBy IS NOT NULL";
+                        testingApproval.ApprovalID,
+                        testingApproval.CRID,
+                        testingApproval.StepID,
+                        testingApproval.ApprovalDate,
+                        divisionHead.AssignedTo AS DivisionHeadAssignedTo
+                    FROM CRManagementDB.dbo.Approval testingApproval
+                    INNER JOIN CRManagementDB.dbo.WorkflowStep testingStep
+                        ON testingStep.StepID = testingApproval.StepID
+                    OUTER APPLY
+                    (
+                        SELECT TOP 1
+                            headApproval.AssignedTo
+                        FROM CRManagementDB.dbo.Approval headApproval
+                        INNER JOIN CRManagementDB.dbo.WorkflowStep headStep
+                            ON headStep.StepID = headApproval.StepID
+                        WHERE headApproval.CRID = testingApproval.CRID
+                          AND headStep.StepOrder = @DivisionHeadStepOrder
+                          AND headStep.WorkflowID = @WorkflowID
+                          AND headStep.Active = 1
+                          AND headApproval.Active = 1
+                          AND headApproval.AssignedTo IS NOT NULL
+                          AND headApproval.AssignedTo > 0
+                        ORDER BY
+                            headApproval.AssignedDate DESC,
+                            headApproval.ApprovalID DESC
+                    ) divisionHead
+                    WHERE testingStep.StepOrder = @TestingStepOrder
+                      AND testingStep.WorkflowID = @WorkflowID
+                      AND testingStep.Active = 1
+                      AND testingApproval.IsApproved = 1
+                      AND testingApproval.Active = 1
+                      AND divisionHead.AssignedTo IS NOT NULL";
 
                 var parameters = new DynamicParameters();
                 parameters.Add("@TestingStepOrder", TestingStepOrder);
+                parameters.Add("@DivisionHeadStepOrder", DivisionHeadStepOrder);
                 parameters.Add("@WorkflowID", WorkflowID);
 
-                var table = _connectionService.ReturnWithPara(
-                    query, parameters);
+                var table = _connectionService.ReturnWithPara(query, parameters);
 
                 var approvedTestingRows = table.AsEnumerable()
                     .Select(row => new TestingPassedRow
@@ -446,23 +418,17 @@ namespace VF_CR_Management_System.EmailService
                         ApprovalID = Convert.ToInt32(row["ApprovalID"]),
                         CRID = Convert.ToInt32(row["CRID"]),
                         StepID = Convert.ToInt32(row["StepID"]),
-                        AssignedBy = Convert.ToInt32(row["AssignedBy"]),
-                        AssignedTo = row["AssignedTo"] == DBNull.Value
-                            ? 0
-                            : Convert.ToInt32(row["AssignedTo"]),
+                        DivisionHeadAssignedTo =
+                            Convert.ToInt32(row["DivisionHeadAssignedTo"]),
                         ApprovalDate = row["ApprovalDate"] == DBNull.Value
                             ? (DateTime?)null
                             : Convert.ToDateTime(row["ApprovalDate"])
                     })
                     .ToList();
 
-                Console.WriteLine(
-                    $"[TestingPassed] Approved testing records found: {approvedTestingRows.Count}");
-
                 if (!approvedTestingRows.Any())
                 {
-                    Console.WriteLine(
-                        "[TestingPassed] No approved testing records found.");
+                    Console.WriteLine("[TestingPassed] No eligible records found.");
                     return;
                 }
 
@@ -474,12 +440,7 @@ namespace VF_CR_Management_System.EmailService
                 var crLookup = GetChangeRequests(crIds);
 
                 var allUserNames = approvedTestingRows
-                    .Select(x => x.AssignedBy.ToString())
-                    .Union(
-                        approvedTestingRows
-                            .Where(x => x.AssignedTo > 0)
-                            .Select(x => x.AssignedTo.ToString()),
-                        StringComparer.OrdinalIgnoreCase)
+                    .Select(x => x.DivisionHeadAssignedTo.ToString())
                     .Union(
                         crLookup.Values
                             .Select(x => x.UserName)
@@ -489,7 +450,6 @@ namespace VF_CR_Management_System.EmailService
                     .ToList();
 
                 var userLookup = GetUsers(allUserNames);
-
                 var priorityLookup = GetPriorities();
                 var moduleLookup = GetModules();
                 var divisionLookup = GetDivisions();
@@ -498,83 +458,60 @@ namespace VF_CR_Management_System.EmailService
                 {
                     try
                     {
-                        var assignedByUserName = approval.AssignedBy.ToString();
-
-                        Console.WriteLine(
-                            $"[TestingPassed] Processing CRID={approval.CRID}, " +
-                            $"ApprovalID={approval.ApprovalID}, " +
-                            $"AssignedBy={assignedByUserName}");
+                        var recipientEmpNo = approval.DivisionHeadAssignedTo;
+                        var recipientUserName = recipientEmpNo.ToString();
 
                         if (!crLookup.TryGetValue(approval.CRID, out var cr))
-                        {
-                            Console.WriteLine(
-                                $"[TestingPassed] CR not found: {approval.CRID}");
                             continue;
-                        }
 
                         if (!userLookup.TryGetValue(
-                                assignedByUserName, out var assignedByUser) ||
-                            string.IsNullOrWhiteSpace(assignedByUser.Email))
+                                recipientUserName, out var recipientUser) ||
+                            string.IsNullOrWhiteSpace(recipientUser.Email))
                         {
                             Console.WriteLine(
-                                $"[TestingPassed] AssignedBy user/email not found: " +
-                                assignedByUserName);
+                                $"[TestingPassed] Division Head email not found: {recipientUserName}");
                             continue;
                         }
 
-                        // Prevent duplicate TestingPassed notifications.
                         if (IsNotificationAlreadySent(
                                 approval.CRID,
-                                approval.AssignedBy,
+                                recipientEmpNo,
                                 approval.StepID,
                                 "TestingPassed"))
                         {
                             Console.WriteLine(
-                                $"[TestingPassed] Already notified. " +
-                                $"CRID={approval.CRID}, " +
-                                $"AssignedBy={approval.AssignedBy}");
+                                $"[TestingPassed] Already notified. CRID={approval.CRID}");
                             continue;
                         }
 
                         PopulateChangeRequest(
-                            cr,
-                            userLookup,
-                            priorityLookup,
-                            moduleLookup,
-                            divisionLookup);
+                            cr, userLookup, priorityLookup,
+                            moduleLookup, divisionLookup);
 
-                        // The email is sent to AssignedBy.
-                        // Set this property for the greeting in the template.
-                        cr.ApproverUserName =
-                            $"{assignedByUser.UserName} - {assignedByUser.FullName}";
+                        cr.ApproverUserName = GetRecipientName(
+                            recipientEmpNo, userLookup);
 
                         var request = new EmailRequest
                         {
-                            To = assignedByUser.Email,
+                            To = recipientUser.Email,
                             Subject = "CR Management System | QA Testing Successfully Passed",
                             TemplateName = TestingPassedTemplate,
                             Model = approval.CRID,
                             CrModel = cr
                         };
 
-                        Console.WriteLine(
-                            $"[TestingPassed] Sending email to {assignedByUser.Email}");
-
                         await _emailService.SendAsync(request);
 
-                        // Record notification only after successful email sending.
                         InsertEmailNotification(
                             approval.CRID,
-                            approval.AssignedBy,
+                            recipientEmpNo,
                             approval.StepID,
-                            assignedByUser.Email,
+                            recipientUser.Email,
                             "TestingPassed");
 
                         Console.WriteLine(
-                            $"[TestingPassed] Email sent successfully. " +
-                            $"CRID={approval.CRID}, " +
-                            $"ApprovalID={approval.ApprovalID}, " +
-                            $"Recipient={assignedByUser.Email}");
+                            $"[TestingPassed] Email sent. CRID={approval.CRID}, " +
+                            $"To={recipientUser.Email}");
                     }
                     catch (Exception ex)
                     {
@@ -582,19 +519,16 @@ namespace VF_CR_Management_System.EmailService
                             $"[TestingPassed] Error for ApprovalID={approval.ApprovalID}: {ex}");
                     }
                 }
-
-                Console.WriteLine(
-                    "[TestingPassed] Notification process completed.");
             }
             catch (Exception ex)
             {
-                Console.WriteLine(
-                    $"[TestingPassed] General error: {ex}");
+                Console.WriteLine($"[TestingPassed] General error: {ex}");
             }
         }
 
         // ---------------------------------------------------------
-        // 3. DIVISION HEAD REJECTION NOTIFICATION
+        // 3. DIVISION HEAD REJECTION
+        // Recipient: Step 1 AssignedBy
         // ---------------------------------------------------------
 
         public async Task SendRejectionNotification1()
@@ -640,8 +574,7 @@ namespace VF_CR_Management_System.EmailService
                 parameters.Add("@StepOrder", stepOrder);
                 parameters.Add("@WorkflowID", WorkflowID);
 
-                var table = _connectionService.ReturnWithPara(
-                    query, parameters);
+                var table = _connectionService.ReturnWithPara(query, parameters);
 
                 var rejectedApprovals = table.AsEnumerable()
                     .Select(row => new PendingApprovalRow
@@ -650,9 +583,10 @@ namespace VF_CR_Management_System.EmailService
                         CRID = Convert.ToInt32(row["CRID"]),
                         StepID = Convert.ToInt32(row["StepID"]),
                         StepOrder = Convert.ToInt32(row["StepOrder"]),
+                        AssignedBy = row["AssignedBy"] == DBNull.Value
+                            ? 0 : Convert.ToInt32(row["AssignedBy"]),
                         AssignedTo = row["AssignedTo"] == DBNull.Value
-                            ? 0
-                            : Convert.ToInt32(row["AssignedTo"])
+                            ? 0 : Convert.ToInt32(row["AssignedTo"])
                     })
                     .ToList();
 
@@ -671,14 +605,13 @@ namespace VF_CR_Management_System.EmailService
                     .Where(x => !string.IsNullOrWhiteSpace(x))
                     .Union(
                         rejectedApprovals
-                            .Where(x => x.AssignedTo > 0)
-                            .Select(x => x.AssignedTo.ToString()),
+                            .Where(x => x.AssignedBy > 0)
+                            .Select(x => x.AssignedBy.ToString()),
                         StringComparer.OrdinalIgnoreCase)
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
 
                 var userLookup = GetUsers(userNames);
-
                 var priorityLookup = GetPriorities();
                 var moduleLookup = GetModules();
                 var divisionLookup = GetDivisions();
@@ -690,28 +623,29 @@ namespace VF_CR_Management_System.EmailService
                         if (!crLookup.TryGetValue(approval.CRID, out var cr))
                             continue;
 
-                        var requesterUserName = cr.UserName;
+                        var recipientEmpNo = approval.AssignedBy;
 
-                        if (string.IsNullOrWhiteSpace(requesterUserName) ||
-                            !int.TryParse(requesterUserName, out var requesterEmpNo))
+                        if (recipientEmpNo <= 0)
                         {
                             Console.WriteLine(
-                                $"[{notificationType}] Invalid requester. CRID={approval.CRID}");
+                                $"[{notificationType}] Invalid AssignedBy. CRID={approval.CRID}");
                             continue;
                         }
 
+                        var recipientUserName = recipientEmpNo.ToString();
+
                         if (!userLookup.TryGetValue(
-                                requesterUserName, out var requesterUser) ||
-                            string.IsNullOrWhiteSpace(requesterUser.Email))
+                                recipientUserName, out var recipientUser) ||
+                            string.IsNullOrWhiteSpace(recipientUser.Email))
                         {
                             Console.WriteLine(
-                                $"[{notificationType}] Requester email not found: {requesterUserName}");
+                                $"[{notificationType}] AssignedBy user/email not found: {recipientUserName}");
                             continue;
                         }
 
                         if (IsNotificationAlreadySent(
                                 approval.CRID,
-                                requesterEmpNo,
+                                recipientEmpNo,
                                 approval.StepID,
                                 notificationType))
                         {
@@ -721,23 +655,15 @@ namespace VF_CR_Management_System.EmailService
                         }
 
                         PopulateChangeRequest(
-                            cr,
-                            userLookup,
-                            priorityLookup,
-                            moduleLookup,
-                            divisionLookup);
+                            cr, userLookup, priorityLookup,
+                            moduleLookup, divisionLookup);
 
-                        var rejecterUserName = approval.AssignedTo.ToString();
-
-                        cr.ApproverUserName =
-                            userLookup.TryGetValue(
-                                rejecterUserName, out var rejecterUser)
-                                ? $"{rejecterUserName} - {rejecterUser.FullName}"
-                                : rejecterUserName;
+                        cr.ApproverUserName = GetRecipientName(
+                            recipientEmpNo, userLookup);
 
                         var request = new EmailRequest
                         {
-                            To = requesterUser.Email,
+                            To = recipientUser.Email,
                             Subject = subject,
                             TemplateName = templateName,
                             Model = approval.CRID,
@@ -748,9 +674,9 @@ namespace VF_CR_Management_System.EmailService
 
                         InsertEmailNotification(
                             approval.CRID,
-                            requesterEmpNo,
+                            recipientEmpNo,
                             approval.StepID,
-                            requesterUser.Email,
+                            recipientUser.Email,
                             notificationType);
 
                         Console.WriteLine(
@@ -772,7 +698,8 @@ namespace VF_CR_Management_System.EmailService
 
         // ---------------------------------------------------------
         // 4. IS SECURITY REJECTION
-        // Recipient: Developer Documentation assignee (StepOrder 2).
+        // Trigger: Step 5 rejected
+        // Recipient: Latest Step 2 AssignedTo
         // ---------------------------------------------------------
 
         public async Task SendISSecurityRejectionNotification()
@@ -787,7 +714,6 @@ namespace VF_CR_Management_System.EmailService
                         securityApproval.ApprovalID,
                         securityApproval.CRID,
                         securityApproval.StepID AS SecurityStepID,
-                        securityApproval.AssignedTo AS SecurityAssignedTo,
                         securityApproval.Comments,
                         securityApproval.ApprovalDate,
                         developerApproval.AssignedTo AS DeveloperAssignedTo
@@ -809,6 +735,7 @@ namespace VF_CR_Management_System.EmailService
                           AND devStep.Active = 1
                           AND devApproval.Active = 1
                           AND devApproval.AssignedTo IS NOT NULL
+                          AND devApproval.AssignedTo > 0
                         ORDER BY
                             devApproval.AssignedDate DESC,
                             devApproval.ApprovalID DESC
@@ -827,8 +754,7 @@ namespace VF_CR_Management_System.EmailService
                     DeveloperDocumentationStepOrder);
                 parameters.Add("@WorkflowID", WorkflowID);
 
-                var table = _connectionService.ReturnWithPara(
-                    query, parameters);
+                var table = _connectionService.ReturnWithPara(query, parameters);
 
                 var rejectedApprovals = table.AsEnumerable()
                     .Select(row => new SecurityRejectionRow
@@ -836,21 +762,15 @@ namespace VF_CR_Management_System.EmailService
                         ApprovalID = Convert.ToInt32(row["ApprovalID"]),
                         CRID = Convert.ToInt32(row["CRID"]),
                         SecurityStepID = Convert.ToInt32(row["SecurityStepID"]),
-                        SecurityAssignedTo = row["SecurityAssignedTo"] == DBNull.Value
-                            ? 0
-                            : Convert.ToInt32(row["SecurityAssignedTo"]),
-                        DeveloperAssignedTo = Convert.ToInt32(row["DeveloperAssignedTo"]),
+                        DeveloperAssignedTo =
+                            Convert.ToInt32(row["DeveloperAssignedTo"]),
                         Comments = row["Comments"] == DBNull.Value
-                            ? null
-                            : row["Comments"].ToString(),
+                            ? null : row["Comments"].ToString(),
                         ApprovalDate = row["ApprovalDate"] == DBNull.Value
                             ? (DateTime?)null
                             : Convert.ToDateTime(row["ApprovalDate"])
                     })
                     .ToList();
-
-                Console.WriteLine(
-                    $"[SecurityRejection] Found {rejectedApprovals.Count} rejected approvals.");
 
                 if (!rejectedApprovals.Any())
                     return;
@@ -861,11 +781,6 @@ namespace VF_CR_Management_System.EmailService
                 var allUserNames = rejectedApprovals
                     .Select(x => x.DeveloperAssignedTo.ToString())
                     .Union(
-                        rejectedApprovals
-                            .Where(x => x.SecurityAssignedTo > 0)
-                            .Select(x => x.SecurityAssignedTo.ToString()),
-                        StringComparer.OrdinalIgnoreCase)
-                    .Union(
                         crLookup.Values
                             .Select(x => x.UserName)
                             .Where(x => !string.IsNullOrWhiteSpace(x)),
@@ -874,7 +789,6 @@ namespace VF_CR_Management_System.EmailService
                     .ToList();
 
                 var userLookup = GetUsers(allUserNames);
-
                 var priorityLookup = GetPriorities();
                 var moduleLookup = GetModules();
                 var divisionLookup = GetDivisions();
@@ -910,20 +824,11 @@ namespace VF_CR_Management_System.EmailService
                         }
 
                         PopulateChangeRequest(
-                            cr,
-                            userLookup,
-                            priorityLookup,
-                            moduleLookup,
-                            divisionLookup);
+                            cr, userLookup, priorityLookup,
+                            moduleLookup, divisionLookup);
 
-                        var securityUserName =
-                            approval.SecurityAssignedTo.ToString();
-
-                        cr.ApproverUserName =
-                            userLookup.TryGetValue(
-                                securityUserName, out var securityUser)
-                                ? $"{securityUserName} - {securityUser.FullName}"
-                                : securityUserName;
+                        cr.ApproverUserName = GetRecipientName(
+                            approval.DeveloperAssignedTo, userLookup);
 
                         var emailRequest = new EmailRequest
                         {
@@ -952,9 +857,6 @@ namespace VF_CR_Management_System.EmailService
                             $"[SecurityRejection] Error for ApprovalID={approval.ApprovalID}: {ex}");
                     }
                 }
-
-                Console.WriteLine(
-                    "[SecurityRejection] Notification process completed.");
             }
             catch (Exception ex)
             {
@@ -963,7 +865,11 @@ namespace VF_CR_Management_System.EmailService
             }
         }
 
-
+        // ---------------------------------------------------------
+        // 5. TESTER ASSIGNMENT
+        // Trigger: Step 7 approved
+        // Recipient: Latest Step 3 AssignedTo
+        // ---------------------------------------------------------
 
         public async Task SendTesterAssignmentNotification()
         {
@@ -973,98 +879,72 @@ namespace VF_CR_Management_System.EmailService
                     "[TesterAssignment] Starting notification process.");
 
                 var query = @"
-            SELECT
-                developerApproval.ApprovalID,
-                developerApproval.CRID,
-                developerApproval.StepID AS DeveloperImplementationStepID,
-                developerApproval.ApprovalDate,
-                testingApproval.StepID AS TestingStepID,
-                testingApproval.TesterAssignedTo
-
-            FROM CRManagementDB.dbo.Approval developerApproval
-
-            INNER JOIN CRManagementDB.dbo.WorkflowStep developerStep
-                ON developerStep.StepID = developerApproval.StepID
-
-            OUTER APPLY
-            (
-                SELECT TOP 1
-                    testerApproval.StepID,
-                    testerApproval.AssignedTo AS TesterAssignedTo,
-                    testerApproval.AssignedDate,
-                    testerApproval.ApprovalID
-
-                FROM CRManagementDB.dbo.Approval testerApproval
-
-                INNER JOIN CRManagementDB.dbo.WorkflowStep testerStep
-                    ON testerStep.StepID = testerApproval.StepID
-
-                WHERE testerApproval.CRID = developerApproval.CRID
-                  AND testerStep.StepOrder = @TestingStepOrder
-                  AND testerStep.WorkflowID = @WorkflowID
-                  AND testerStep.Active = 1
-                  AND testerApproval.Active = 1
-                  AND testerApproval.AssignedTo IS NOT NULL
-
-                ORDER BY
-                    testerApproval.AssignedDate DESC,
-                    testerApproval.ApprovalID DESC
-
-            ) testingApproval
-
-            WHERE developerStep.StepOrder = @DeveloperImplementationStepOrder
-              AND developerStep.WorkflowID = @WorkflowID
-              AND developerStep.Active = 1
-              AND developerApproval.IsApproved = 1
-              AND developerApproval.Active = 1
-              AND testingApproval.TesterAssignedTo IS NOT NULL";
+                    SELECT
+                        developerApproval.ApprovalID,
+                        developerApproval.CRID,
+                        developerApproval.StepID AS DeveloperImplementationStepID,
+                        developerApproval.ApprovalDate,
+                        testingApproval.StepID AS TestingStepID,
+                        testingApproval.TesterAssignedTo
+                    FROM CRManagementDB.dbo.Approval developerApproval
+                    INNER JOIN CRManagementDB.dbo.WorkflowStep developerStep
+                        ON developerStep.StepID = developerApproval.StepID
+                    OUTER APPLY
+                    (
+                        SELECT TOP 1
+                            testerApproval.StepID,
+                            testerApproval.AssignedTo AS TesterAssignedTo,
+                            testerApproval.AssignedDate,
+                            testerApproval.ApprovalID
+                        FROM CRManagementDB.dbo.Approval testerApproval
+                        INNER JOIN CRManagementDB.dbo.WorkflowStep testerStep
+                            ON testerStep.StepID = testerApproval.StepID
+                        WHERE testerApproval.CRID = developerApproval.CRID
+                          AND testerStep.StepOrder = @TestingStepOrder
+                          AND testerStep.WorkflowID = @WorkflowID
+                          AND testerStep.Active = 1
+                          AND testerApproval.Active = 1
+                          AND testerApproval.AssignedTo IS NOT NULL
+                          AND testerApproval.AssignedTo > 0
+                        ORDER BY
+                            testerApproval.AssignedDate DESC,
+                            testerApproval.ApprovalID DESC
+                    ) testingApproval
+                    WHERE developerStep.StepOrder = @DeveloperImplementationStepOrder
+                      AND developerStep.WorkflowID = @WorkflowID
+                      AND developerStep.Active = 1
+                      AND developerApproval.IsApproved = 1
+                      AND developerApproval.Active = 1
+                      AND testingApproval.TesterAssignedTo IS NOT NULL";
 
                 var parameters = new DynamicParameters();
-
                 parameters.Add(
                     "@DeveloperImplementationStepOrder",
                     DeveloperImplementationStepOrder);
-
-                parameters.Add(
-                    "@TestingStepOrder",
-                    TestingStepOrder);
-
+                parameters.Add("@TestingStepOrder", TestingStepOrder);
                 parameters.Add("@WorkflowID", WorkflowID);
 
-                var table = _connectionService.ReturnWithPara(
-                    query,
-                    parameters);
+                var table = _connectionService.ReturnWithPara(query, parameters);
 
                 var notificationRows = table.AsEnumerable()
                     .Select(row => new TesterAssignmentNotificationRow
                     {
                         ApprovalID = Convert.ToInt32(row["ApprovalID"]),
-
                         CRID = Convert.ToInt32(row["CRID"]),
-
                         DeveloperImplementationStepID =
                             Convert.ToInt32(row["DeveloperImplementationStepID"]),
-
-                        TestingStepID =
-                            Convert.ToInt32(row["TestingStepID"]),
-
-                        TesterAssignedTo =
-                            Convert.ToInt32(row["TesterAssignedTo"]),
-
+                        TestingStepID = Convert.ToInt32(row["TestingStepID"]),
+                        TesterAssignedTo = Convert.ToInt32(row["TesterAssignedTo"]),
                         ApprovalDate = row["ApprovalDate"] == DBNull.Value
                             ? (DateTime?)null
                             : Convert.ToDateTime(row["ApprovalDate"])
                     })
                     .ToList();
 
-                Console.WriteLine(
-                    $"[TesterAssignment] Eligible records found: {notificationRows.Count}");
-
                 if (!notificationRows.Any())
                 {
                     Console.WriteLine(
                         "[TesterAssignment] No tester notifications required.");
-
                     return;
                 }
 
@@ -1086,7 +966,6 @@ namespace VF_CR_Management_System.EmailService
                     .ToList();
 
                 var userLookup = GetUsers(allUserNames);
-
                 var priorityLookup = GetPriorities();
                 var moduleLookup = GetModules();
                 var divisionLookup = GetDivisions();
@@ -1095,19 +974,8 @@ namespace VF_CR_Management_System.EmailService
                 {
                     try
                     {
-                        Console.WriteLine(
-                            $"[TesterAssignment] Processing CRID={approval.CRID}, " +
-                            $"ApprovalID={approval.ApprovalID}, " +
-                            $"Tester={approval.TesterAssignedTo}");
-
-                        if (!crLookup.TryGetValue(
-                                approval.CRID, out var cr))
-                        {
-                            Console.WriteLine(
-                                $"[TesterAssignment] CR not found: {approval.CRID}");
-
+                        if (!crLookup.TryGetValue(approval.CRID, out var cr))
                             continue;
-                        }
 
                         var testerUserName =
                             approval.TesterAssignedTo.ToString();
@@ -1118,67 +986,49 @@ namespace VF_CR_Management_System.EmailService
                         {
                             Console.WriteLine(
                                 $"[TesterAssignment] Tester email not found: {testerUserName}");
-
                             continue;
                         }
 
-                        // Prevent duplicate TesterAssignment emails.
+                        // Use the testing StepID as the notification key.
+                        // This matches NotifyTesterAssignedAsync and prevents duplicates.
                         if (IsNotificationAlreadySent(
                                 approval.CRID,
                                 approval.TesterAssignedTo,
-                                approval.DeveloperImplementationStepID,
-                                "TesterAssignment"))
+                                approval.TestingStepID,
+                                "ApprovalNotification"))
                         {
                             Console.WriteLine(
-                                $"[TesterAssignment] Already notified. " +
-                                $"CRID={approval.CRID}, " +
-                                $"Tester={approval.TesterAssignedTo}");
-
+                                $"[TesterAssignment] Already notified. CRID={approval.CRID}");
                             continue;
                         }
 
                         PopulateChangeRequest(
-                            cr,
-                            userLookup,
-                            priorityLookup,
-                            moduleLookup,
-                            divisionLookup);
+                            cr, userLookup, priorityLookup,
+                            moduleLookup, divisionLookup);
 
-                        cr.ApproverUserName =
-                            $"{testerUser.UserName} - {testerUser.FullName}";
+                        cr.ApproverUserName = GetRecipientName(
+                            approval.TesterAssignedTo, userLookup);
 
                         var emailRequest = new EmailRequest
                         {
                             To = testerUser.Email,
-
-                            Subject =
-                                "CR Management System | Testing Assignment",
-
+                            Subject = "CR Management System | Testing Assignment",
                             TemplateName = TesterTemplate,
-
                             Model = approval.CRID,
-
                             CrModel = cr
                         };
 
-                        Console.WriteLine(
-                            $"[TesterAssignment] Sending email to {testerUser.Email}");
-
                         await _emailService.SendAsync(emailRequest);
 
-                        // Log only after successful email sending.
                         InsertEmailNotification(
                             approval.CRID,
                             approval.TesterAssignedTo,
-                            approval.DeveloperImplementationStepID,
+                            approval.TestingStepID,
                             testerUser.Email,
-                            "TesterAssignment");
+                            "ApprovalNotification");
 
                         Console.WriteLine(
-                            $"[TesterAssignment] Email sent successfully. " +
-                            $"CRID={approval.CRID}, " +
-                            $"ApprovalID={approval.ApprovalID}, " +
-                            $"Tester={approval.TesterAssignedTo}, " +
+                            $"[TesterAssignment] Email sent. CRID={approval.CRID}, " +
                             $"To={testerUser.Email}");
                     }
                     catch (Exception ex)
@@ -1187,9 +1037,6 @@ namespace VF_CR_Management_System.EmailService
                             $"[TesterAssignment] Error for CRID={approval.CRID}: {ex}");
                     }
                 }
-
-                Console.WriteLine(
-                    "[TesterAssignment] Notification process completed.");
             }
             catch (Exception ex)
             {
@@ -1199,19 +1046,10 @@ namespace VF_CR_Management_System.EmailService
         }
 
         // ---------------------------------------------------------
-        // QA TESTING FAILED NOTIFICATION
-        //
-        // Conditions:
-        // WorkflowStep.StepOrder = 3
-        // Approval.IsApproved = 0
-        //
-        // Recipient:
-        // Developer assigned at Workflow StepOrder 2
-        //
-        // Template:
-        // TestingFailed.cshtml
+        // 6. TESTING FAILED
+        // Trigger: Step 3 rejected
+        // Recipient: Latest Step 7 AssignedTo ONLY
         // ---------------------------------------------------------
-
 
         public async Task SendTestingFailedNotification()
         {
@@ -1220,92 +1058,52 @@ namespace VF_CR_Management_System.EmailService
                 Console.WriteLine(
                     "[TestingFailed] Starting notification process.");
 
-                // Retrieve failed testing approvals and both developer assignments.
                 var query = @"
-            SELECT
-                testingApproval.ApprovalID,
-                testingApproval.CRID,
-                testingApproval.StepID AS TestingStepID,
-                testingApproval.AssignedTo AS TesterAssignedTo,
-                testingApproval.Comments,
-                testingApproval.ApprovalDate,
-
-                documentationDeveloper.AssignedTo
-                    AS DeveloperDocumentationAssignedTo,
-
-                implementationDeveloper.AssignedTo
-                    AS DeveloperImplementationAssignedTo
-
-            FROM CRManagementDB.dbo.Approval testingApproval
-
-            INNER JOIN CRManagementDB.dbo.WorkflowStep testingStep
-                ON testingStep.StepID = testingApproval.StepID
-
-            -- Latest active StepOrder 2 developer assignment.
-            OUTER APPLY
-            (
-                SELECT TOP 1
-                    devApproval.AssignedTo
-                FROM CRManagementDB.dbo.Approval devApproval
-                INNER JOIN CRManagementDB.dbo.WorkflowStep devStep
-                    ON devStep.StepID = devApproval.StepID
-                WHERE devApproval.CRID = testingApproval.CRID
-                  AND devStep.StepOrder = @DeveloperDocumentationStepOrder
-                  AND devStep.WorkflowID = @WorkflowID
-                  AND devStep.Active = 1
-                  AND devApproval.Active = 1
-                  AND devApproval.AssignedTo IS NOT NULL
-                ORDER BY
-                    devApproval.AssignedDate DESC,
-                    devApproval.ApprovalID DESC
-            ) documentationDeveloper
-
-            -- Latest active StepOrder 7 developer assignment.
-            OUTER APPLY
-            (
-                SELECT TOP 1
-                    devApproval.AssignedTo
-                FROM CRManagementDB.dbo.Approval devApproval
-                INNER JOIN CRManagementDB.dbo.WorkflowStep devStep
-                    ON devStep.StepID = devApproval.StepID
-                WHERE devApproval.CRID = testingApproval.CRID
-                  AND devStep.StepOrder = @DeveloperImplementationStepOrder
-                  AND devStep.WorkflowID = @WorkflowID
-                  AND devStep.Active = 1
-                  AND devApproval.Active = 1
-                  AND devApproval.AssignedTo IS NOT NULL
-                ORDER BY
-                    devApproval.AssignedDate DESC,
-                    devApproval.ApprovalID DESC
-            ) implementationDeveloper
-
-            WHERE testingStep.StepOrder = @TestingStepOrder
-              AND testingStep.WorkflowID = @WorkflowID
-              AND testingStep.Active = 1
-              AND testingApproval.IsApproved = 0
-              AND testingApproval.Active = 1
-
-              -- At least one developer must be assigned.
-              AND
-              (
-                    documentationDeveloper.AssignedTo IS NOT NULL
-                    OR implementationDeveloper.AssignedTo IS NOT NULL
-              )";
+                    SELECT
+                        testingApproval.ApprovalID,
+                        testingApproval.CRID,
+                        testingApproval.StepID AS TestingStepID,
+                        testingApproval.AssignedTo AS TesterAssignedTo,
+                        testingApproval.Comments,
+                        testingApproval.ApprovalDate,
+                        implementationDeveloper.AssignedTo
+                            AS DeveloperImplementationAssignedTo
+                    FROM CRManagementDB.dbo.Approval testingApproval
+                    INNER JOIN CRManagementDB.dbo.WorkflowStep testingStep
+                        ON testingStep.StepID = testingApproval.StepID
+                    OUTER APPLY
+                    (
+                        SELECT TOP 1
+                            devApproval.AssignedTo
+                        FROM CRManagementDB.dbo.Approval devApproval
+                        INNER JOIN CRManagementDB.dbo.WorkflowStep devStep
+                            ON devStep.StepID = devApproval.StepID
+                        WHERE devApproval.CRID = testingApproval.CRID
+                          AND devStep.StepOrder = @DeveloperImplementationStepOrder
+                          AND devStep.WorkflowID = @WorkflowID
+                          AND devStep.Active = 1
+                          AND devApproval.Active = 1
+                          AND devApproval.AssignedTo IS NOT NULL
+                          AND devApproval.AssignedTo > 0
+                        ORDER BY
+                            devApproval.AssignedDate DESC,
+                            devApproval.ApprovalID DESC
+                    ) implementationDeveloper
+                    WHERE testingStep.StepOrder = @TestingStepOrder
+                      AND testingStep.WorkflowID = @WorkflowID
+                      AND testingStep.Active = 1
+                      AND testingApproval.IsApproved = 0
+                      AND testingApproval.Active = 1
+                      AND implementationDeveloper.AssignedTo IS NOT NULL";
 
                 var parameters = new DynamicParameters();
-
                 parameters.Add("@TestingStepOrder", TestingStepOrder);
-                parameters.Add(
-                    "@DeveloperDocumentationStepOrder",
-                    DeveloperDocumentationStepOrder);
                 parameters.Add(
                     "@DeveloperImplementationStepOrder",
                     DeveloperImplementationStepOrder);
                 parameters.Add("@WorkflowID", WorkflowID);
 
-                var table = _connectionService.ReturnWithPara(
-                    query,
-                    parameters);
+                var table = _connectionService.ReturnWithPara(query, parameters);
 
                 var failedTestingRows = table.AsEnumerable()
                     .Select(row => new TestingFailedRow
@@ -1313,35 +1111,21 @@ namespace VF_CR_Management_System.EmailService
                         ApprovalID = Convert.ToInt32(row["ApprovalID"]),
                         CRID = Convert.ToInt32(row["CRID"]),
                         TestingStepID = Convert.ToInt32(row["TestingStepID"]),
-
                         TesterAssignedTo = row["TesterAssignedTo"] == DBNull.Value
                             ? (int?)null
                             : Convert.ToInt32(row["TesterAssignedTo"]),
-
-                        DeveloperDocumentationAssignedTo =
-                            row["DeveloperDocumentationAssignedTo"] == DBNull.Value
-                                ? (int?)null
-                                : Convert.ToInt32(
-                                    row["DeveloperDocumentationAssignedTo"]),
-
                         DeveloperImplementationAssignedTo =
                             row["DeveloperImplementationAssignedTo"] == DBNull.Value
                                 ? (int?)null
                                 : Convert.ToInt32(
                                     row["DeveloperImplementationAssignedTo"]),
-
                         Comments = row["Comments"] == DBNull.Value
-                            ? null
-                            : row["Comments"].ToString(),
-
+                            ? null : row["Comments"].ToString(),
                         ApprovalDate = row["ApprovalDate"] == DBNull.Value
                             ? (DateTime?)null
                             : Convert.ToDateTime(row["ApprovalDate"])
                     })
                     .ToList();
-
-                Console.WriteLine(
-                    $"[TestingFailed] Failed testing records found: {failedTestingRows.Count}");
 
                 if (!failedTestingRows.Any())
                 {
@@ -1350,7 +1134,6 @@ namespace VF_CR_Management_System.EmailService
                     return;
                 }
 
-                // Get all related Change Requests.
                 var crIds = failedTestingRows
                     .Select(x => x.CRID)
                     .Distinct()
@@ -1358,16 +1141,11 @@ namespace VF_CR_Management_System.EmailService
 
                 var crLookup = GetChangeRequests(crIds);
 
-                // Collect both developer assignments, tester and requester.
                 var allUserNames = failedTestingRows
-                    .SelectMany(x => new[]
-                    {
-                x.DeveloperDocumentationAssignedTo,
-                x.DeveloperImplementationAssignedTo,
-                x.TesterAssignedTo
-                    })
-                    .Where(x => x.HasValue && x.Value > 0)
-                    .Select(x => x.Value.ToString())
+                    .Where(x => x.DeveloperImplementationAssignedTo.HasValue &&
+                                x.DeveloperImplementationAssignedTo.Value > 0)
+                    .Select(x =>
+                        x.DeveloperImplementationAssignedTo.Value.ToString())
                     .Union(
                         crLookup.Values
                             .Select(x => x.UserName)
@@ -1377,7 +1155,6 @@ namespace VF_CR_Management_System.EmailService
                     .ToList();
 
                 var userLookup = GetUsers(allUserNames);
-
                 var priorityLookup = GetPriorities();
                 var moduleLookup = GetModules();
                 var divisionLookup = GetDivisions();
@@ -1386,127 +1163,71 @@ namespace VF_CR_Management_System.EmailService
                 {
                     try
                     {
-                        Console.WriteLine(
-                            $"[TestingFailed] Processing CRID={approval.CRID}, " +
-                            $"ApprovalID={approval.ApprovalID}");
+                        if (!crLookup.TryGetValue(approval.CRID, out var cr))
+                            continue;
 
-                        if (!crLookup.TryGetValue(
+                        if (!approval.DeveloperImplementationAssignedTo.HasValue ||
+                            approval.DeveloperImplementationAssignedTo.Value <= 0)
+                        {
+                            Console.WriteLine(
+                                $"[TestingFailed] No Step 7 developer found for CRID={approval.CRID}");
+                            continue;
+                        }
+
+                        var developerEmpNo =
+                            approval.DeveloperImplementationAssignedTo.Value;
+
+                        var developerUserName = developerEmpNo.ToString();
+
+                        if (!userLookup.TryGetValue(
+                                developerUserName, out var developerUser) ||
+                            string.IsNullOrWhiteSpace(developerUser.Email))
+                        {
+                            Console.WriteLine(
+                                $"[TestingFailed] Developer email not found: {developerUserName}");
+                            continue;
+                        }
+
+                        if (IsNotificationAlreadySent(
                                 approval.CRID,
-                                out var cr))
+                                developerEmpNo,
+                                approval.TestingStepID,
+                                "TestingFailed"))
                         {
                             Console.WriteLine(
-                                $"[TestingFailed] Change Request not found: {approval.CRID}");
+                                $"[TestingFailed] Already notified. " +
+                                $"CRID={approval.CRID}, Developer={developerEmpNo}");
                             continue;
                         }
 
-                        // Build a unique recipient list.
-                        // If the same employee is assigned to both steps,
-                        // only one email will be sent.
-                        var developerRecipients = new[]
+                        PopulateChangeRequest(
+                            cr, userLookup, priorityLookup,
+                            moduleLookup, divisionLookup);
+
+                        cr.ApproverUserName = GetRecipientName(
+                            developerEmpNo, userLookup);
+
+                        var emailRequest = new EmailRequest
                         {
-                    approval.DeveloperDocumentationAssignedTo,
-                    approval.DeveloperImplementationAssignedTo
-                }
-                        .Where(x => x.HasValue && x.Value > 0)
-                        .Select(x => x.Value)
-                        .Distinct()
-                        .ToList();
+                            To = developerUser.Email,
+                            Subject = "CR Management System | QA Testing Unsuccessful - Developer Corrections Required",
+                            TemplateName = TestingFailedTemplate,
+                            Model = approval.CRID,
+                            CrModel = cr
+                        };
 
-                        if (!developerRecipients.Any())
-                        {
-                            Console.WriteLine(
-                                $"[TestingFailed] No developer assignments found for CRID={approval.CRID}");
-                            continue;
-                        }
+                        await _emailService.SendAsync(emailRequest);
 
-                        foreach (var developerEmpNo in developerRecipients)
-                        {
-                            try
-                            {
-                                var developerUserName =
-                                    developerEmpNo.ToString();
+                        InsertEmailNotification(
+                            approval.CRID,
+                            developerEmpNo,
+                            approval.TestingStepID,
+                            developerUser.Email,
+                            "TestingFailed");
 
-                                // Get developer details.
-                                if (!userLookup.TryGetValue(
-                                        developerUserName,
-                                        out var developerUser) ||
-                                    string.IsNullOrWhiteSpace(developerUser.Email))
-                                {
-                                    Console.WriteLine(
-                                        $"[TestingFailed] Developer email not found: {developerUserName}");
-                                    continue;
-                                }
-
-                                // Check whether this developer has already received
-                                // the TestingFailed notification for this CR.
-                                if (IsNotificationAlreadySent(
-                                        approval.CRID,
-                                        developerEmpNo,
-                                        approval.TestingStepID,
-                                        "TestingFailed"))
-                                {
-                                    Console.WriteLine(
-                                        $"[TestingFailed] Already notified. " +
-                                        $"CRID={approval.CRID}, " +
-                                        $"Developer={developerEmpNo}");
-
-                                    continue;
-                                }
-
-                                // Populate Change Request display properties.
-                                PopulateChangeRequest(
-                                    cr,
-                                    userLookup,
-                                    priorityLookup,
-                                    moduleLookup,
-                                    divisionLookup);
-
-                                cr.ApproverUserName =
-                                    $"{developerUser.UserName} - {developerUser.FullName}";
-
-                                // Prepare email.
-                                var emailRequest = new EmailRequest
-                                {
-                                    To = developerUser.Email,
-
-                                    Subject =
-                                        "CR Management System | QA Testing Unsuccessful - Developer Corrections Required",
-
-                                    TemplateName = TestingFailedTemplate,
-
-                                    Model = approval.CRID,
-
-                                    CrModel = cr
-                                };
-
-                                Console.WriteLine(
-                                    $"[TestingFailed] Sending email to " +
-                                    $"{developerUser.Email} (Employee No: {developerEmpNo})");
-
-                                // Send email.
-                                await _emailService.SendAsync(emailRequest);
-
-                                // Log only after successful sending.
-                                InsertEmailNotification(
-                                    approval.CRID,
-                                    developerEmpNo,
-                                    approval.TestingStepID,
-                                    developerUser.Email,
-                                    "TestingFailed");
-
-                                Console.WriteLine(
-                                    $"[TestingFailed] Email sent successfully. " +
-                                    $"CRID={approval.CRID}, " +
-                                    $"ApprovalID={approval.ApprovalID}, " +
-                                    $"Recipient={developerUser.Email}");
-                            }
-                            catch (Exception ex)
-                            {
-                                Console.WriteLine(
-                                    $"[TestingFailed] Failed for developer " +
-                                    $"{developerEmpNo}, CRID={approval.CRID}: {ex}");
-                            }
-                        }
+                        Console.WriteLine(
+                            $"[TestingFailed] Email sent. CRID={approval.CRID}, " +
+                            $"To={developerUser.Email}");
                     }
                     catch (Exception ex)
                     {
@@ -1514,9 +1235,6 @@ namespace VF_CR_Management_System.EmailService
                             $"[TestingFailed] Error for ApprovalID={approval.ApprovalID}: {ex}");
                     }
                 }
-
-                Console.WriteLine(
-                    "[TestingFailed] Notification process completed.");
             }
             catch (Exception ex)
             {
@@ -1525,123 +1243,84 @@ namespace VF_CR_Management_System.EmailService
             }
         }
 
-
-
         // ---------------------------------------------------------
-        // FINAL APPROVAL NOTIFICATION
-        //
-        // Condition:
-        // StepOrder 8 - Division Head Testing Approval
-        // IsApproved = 1
-        //
-        // Recipient:
-        // StepOrder 9 - Final Approval
-        // AssignedTo
-        //
-        // Template:
-        // HODFinalApprovalRequired.cshtml
+        // 7. FINAL APPROVAL REQUIRED
+        // Trigger: Step 8 approved
+        // Recipient: Step 9 AssignedTo
         // ---------------------------------------------------------
 
         public async Task SendFinalApprovalNotification()
         {
             try
             {
-                Console.WriteLine(
-                    "[FinalApproval] Starting notification process.");
+                Console.WriteLine("[FinalApproval] Starting notification process.");
 
                 var query = @"
-            SELECT
-                divisionHeadApproval.ApprovalID,
-                divisionHeadApproval.CRID,
-                divisionHeadApproval.StepID AS DivisionHeadTestingStepID,
-                divisionHeadApproval.ApprovalDate,
-                finalApproval.AssignedTo AS FinalApproverAssignedTo
-
-            FROM CRManagementDB.dbo.Approval divisionHeadApproval
-
-            INNER JOIN CRManagementDB.dbo.WorkflowStep divisionHeadStep
-                ON divisionHeadStep.StepID = divisionHeadApproval.StepID
-
-            OUTER APPLY
-            (
-                SELECT TOP 1
-                    finalApproval.AssignedTo,
-                    finalApproval.ApprovalID,
-                    finalApproval.AssignedDate
-
-                FROM CRManagementDB.dbo.Approval finalApproval
-
-                INNER JOIN CRManagementDB.dbo.WorkflowStep finalStep
-                    ON finalStep.StepID = finalApproval.StepID
-
-                WHERE finalApproval.CRID = divisionHeadApproval.CRID
-                  AND finalStep.StepOrder = @FinalApprovalStepOrder
-                  AND finalStep.WorkflowID = @WorkflowID
-                  AND finalStep.Active = 1
-                  AND finalApproval.Active = 1
-                  AND finalApproval.IsApproved IS NULL
-                  AND finalApproval.AssignedTo IS NOT NULL
-
-                ORDER BY
-                    finalApproval.AssignedDate DESC,
-                    finalApproval.ApprovalID DESC
-
-            ) finalApproval
-
-            WHERE divisionHeadStep.StepOrder = @DivisionHeadTestingStepOrder
-              AND divisionHeadStep.WorkflowID = @WorkflowID
-              AND divisionHeadStep.Active = 1
-              AND divisionHeadApproval.IsApproved = 1
-              AND divisionHeadApproval.Active = 1
-              AND finalApproval.AssignedTo IS NOT NULL";
+                    SELECT
+                        divisionHeadApproval.ApprovalID,
+                        divisionHeadApproval.CRID,
+                        divisionHeadApproval.StepID AS DivisionHeadTestingStepID,
+                        divisionHeadApproval.ApprovalDate,
+                        finalApproval.AssignedTo AS FinalApproverAssignedTo
+                    FROM CRManagementDB.dbo.Approval divisionHeadApproval
+                    INNER JOIN CRManagementDB.dbo.WorkflowStep divisionHeadStep
+                        ON divisionHeadStep.StepID = divisionHeadApproval.StepID
+                    OUTER APPLY
+                    (
+                        SELECT TOP 1
+                            finalApproval.AssignedTo,
+                            finalApproval.ApprovalID,
+                            finalApproval.AssignedDate
+                        FROM CRManagementDB.dbo.Approval finalApproval
+                        INNER JOIN CRManagementDB.dbo.WorkflowStep finalStep
+                            ON finalStep.StepID = finalApproval.StepID
+                        WHERE finalApproval.CRID = divisionHeadApproval.CRID
+                          AND finalStep.StepOrder = @FinalApprovalStepOrder
+                          AND finalStep.WorkflowID = @WorkflowID
+                          AND finalStep.Active = 1
+                          AND finalApproval.Active = 1
+                          AND finalApproval.IsApproved IS NULL
+                          AND finalApproval.AssignedTo IS NOT NULL
+                        ORDER BY
+                            finalApproval.AssignedDate DESC,
+                            finalApproval.ApprovalID DESC
+                    ) finalApproval
+                    WHERE divisionHeadStep.StepOrder = @DivisionHeadTestingStepOrder
+                      AND divisionHeadStep.WorkflowID = @WorkflowID
+                      AND divisionHeadStep.Active = 1
+                      AND divisionHeadApproval.IsApproved = 1
+                      AND divisionHeadApproval.Active = 1
+                      AND finalApproval.AssignedTo IS NOT NULL";
 
                 var parameters = new DynamicParameters();
-
                 parameters.Add(
                     "@DivisionHeadTestingStepOrder",
                     DivisionHeadTestingStepOrder);
-
                 parameters.Add(
                     "@FinalApprovalStepOrder",
                     FinalApprovalStepOrder);
-
                 parameters.Add("@WorkflowID", WorkflowID);
 
-                var table = _connectionService.ReturnWithPara(
-                    query,
-                    parameters);
+                var table = _connectionService.ReturnWithPara(query, parameters);
 
                 var finalApprovalRows = table.AsEnumerable()
                     .Select(row => new FinalApprovalRow
                     {
                         ApprovalID = Convert.ToInt32(row["ApprovalID"]),
-
                         CRID = Convert.ToInt32(row["CRID"]),
-
                         DivisionHeadTestingStepID =
                             Convert.ToInt32(row["DivisionHeadTestingStepID"]),
-
                         FinalApproverAssignedTo =
                             Convert.ToInt32(row["FinalApproverAssignedTo"]),
-
                         ApprovalDate = row["ApprovalDate"] == DBNull.Value
                             ? (DateTime?)null
                             : Convert.ToDateTime(row["ApprovalDate"])
                     })
                     .ToList();
 
-                Console.WriteLine(
-                    $"[FinalApproval] Eligible records found: {finalApprovalRows.Count}");
-
                 if (!finalApprovalRows.Any())
-                {
-                    Console.WriteLine(
-                        "[FinalApproval] No final approval notifications required.");
-
                     return;
-                }
 
-                // Get related change requests.
                 var crIds = finalApprovalRows
                     .Select(x => x.CRID)
                     .Distinct()
@@ -1649,7 +1328,6 @@ namespace VF_CR_Management_System.EmailService
 
                 var crLookup = GetChangeRequests(crIds);
 
-                // Collect final approver and requester employee numbers.
                 var allUserNames = finalApprovalRows
                     .Select(x => x.FinalApproverAssignedTo.ToString())
                     .Union(
@@ -1661,7 +1339,6 @@ namespace VF_CR_Management_System.EmailService
                     .ToList();
 
                 var userLookup = GetUsers(allUserNames);
-
                 var priorityLookup = GetPriorities();
                 var moduleLookup = GetModules();
                 var divisionLookup = GetDivisions();
@@ -1670,39 +1347,21 @@ namespace VF_CR_Management_System.EmailService
                 {
                     try
                     {
-                        Console.WriteLine(
-                            $"[FinalApproval] Processing CRID={approval.CRID}, " +
-                            $"ApprovalID={approval.ApprovalID}, " +
-                            $"FinalApprover={approval.FinalApproverAssignedTo}");
-
-                        // Get Change Request.
-                        if (!crLookup.TryGetValue(
-                                approval.CRID,
-                                out var cr))
-                        {
-                            Console.WriteLine(
-                                $"[FinalApproval] Change Request not found: {approval.CRID}");
-
+                        if (!crLookup.TryGetValue(approval.CRID, out var cr))
                             continue;
-                        }
 
                         var finalApproverUserName =
                             approval.FinalApproverAssignedTo.ToString();
 
-                        // Get final approver details.
                         if (!userLookup.TryGetValue(
-                                finalApproverUserName,
-                                out var finalApproverUser) ||
+                                finalApproverUserName, out var finalApproverUser) ||
                             string.IsNullOrWhiteSpace(finalApproverUser.Email))
                         {
                             Console.WriteLine(
-                                $"[FinalApproval] Final approver email not found: " +
-                                $"{finalApproverUserName}");
-
+                                $"[FinalApproval] Final approver email not found: {finalApproverUserName}");
                             continue;
                         }
 
-                        // Prevent duplicate notifications.
                         if (IsNotificationAlreadySent(
                                 approval.CRID,
                                 approval.FinalApproverAssignedTo,
@@ -1710,47 +1369,28 @@ namespace VF_CR_Management_System.EmailService
                                 "HODFinalApprovalRequired"))
                         {
                             Console.WriteLine(
-                                $"[FinalApproval] Already notified. " +
-                                $"CRID={approval.CRID}, " +
-                                $"FinalApprover={approval.FinalApproverAssignedTo}");
-
+                                $"[FinalApproval] Already notified. CRID={approval.CRID}");
                             continue;
                         }
 
-                        // Populate CR details.
                         PopulateChangeRequest(
-                            cr,
-                            userLookup,
-                            priorityLookup,
-                            moduleLookup,
-                            divisionLookup);
+                            cr, userLookup, priorityLookup,
+                            moduleLookup, divisionLookup);
 
-                        // Set final approver details for the email template.
-                        cr.ApproverUserName =
-                            $"{finalApproverUser.UserName} - {finalApproverUser.FullName}";
+                        cr.ApproverUserName = GetRecipientName(
+                            approval.FinalApproverAssignedTo, userLookup);
 
                         var emailRequest = new EmailRequest
                         {
                             To = finalApproverUser.Email,
-
-                            Subject =
-                                "CR Management System | HOD Final Approval Required",
-
+                            Subject = "CR Management System | HOD Final Approval Required",
                             TemplateName = HODFinalApprovalTemplate,
-
                             Model = approval.CRID,
-
                             CrModel = cr
                         };
 
-                        Console.WriteLine(
-                            $"[FinalApproval] Sending email to " +
-                            $"{finalApproverUser.Email}");
-
-                        // Send email.
                         await _emailService.SendAsync(emailRequest);
 
-                        // Record notification only after successful sending.
                         InsertEmailNotification(
                             approval.CRID,
                             approval.FinalApproverAssignedTo,
@@ -1759,44 +1399,26 @@ namespace VF_CR_Management_System.EmailService
                             "HODFinalApprovalRequired");
 
                         Console.WriteLine(
-                            $"[FinalApproval] Email sent successfully. " +
-                            $"CRID={approval.CRID}, " +
-                            $"ApprovalID={approval.ApprovalID}, " +
-                            $"Recipient={finalApproverUser.Email}");
+                            $"[FinalApproval] Email sent. CRID={approval.CRID}, " +
+                            $"To={finalApproverUser.Email}");
                     }
                     catch (Exception ex)
                     {
                         Console.WriteLine(
-                            $"[FinalApproval] Error for ApprovalID=" +
-                            $"{approval.ApprovalID}: {ex}");
+                            $"[FinalApproval] Error for ApprovalID={approval.ApprovalID}: {ex}");
                     }
                 }
-
-                Console.WriteLine(
-                    "[FinalApproval] Notification process completed.");
             }
             catch (Exception ex)
             {
-                Console.WriteLine(
-                    $"[FinalApproval] General error: {ex}");
+                Console.WriteLine($"[FinalApproval] General error: {ex}");
             }
         }
 
-
-
         // ---------------------------------------------------------
-        // APPROVAL FOR LIVE DEPLOYMENT NOTIFICATION
-        //
-        // Condition:
-        // StepOrder 9 - Final Approval
-        // IsApproved = 1
-        //
-        // Recipient:
-        // Latest StepOrder 7 - Developer Implementation
-        // AssignedTo
-        //
-        // Template:
-        // ApprovalForLive.cshtml
+        // 8. APPROVAL FOR LIVE DEPLOYMENT
+        // Trigger: Step 9 approved
+        // Recipient: Latest Step 7 AssignedTo
         // ---------------------------------------------------------
 
         public async Task SendApprovalForLiveNotification()
@@ -1807,65 +1429,49 @@ namespace VF_CR_Management_System.EmailService
                     "[ApprovalForLive] Starting notification process.");
 
                 var query = @"
-            SELECT
-                finalApproval.ApprovalID,
-                finalApproval.CRID,
-                finalApproval.StepID AS FinalApprovalStepID,
-                finalApproval.ApprovalDate,
-                developerApproval.AssignedTo AS DeveloperAssignedTo
-
-            FROM CRManagementDB.dbo.Approval finalApproval
-
-            INNER JOIN CRManagementDB.dbo.WorkflowStep finalStep
-                ON finalStep.StepID = finalApproval.StepID
-
-            OUTER APPLY
-            (
-                SELECT TOP 1
-                    devApproval.AssignedTo,
-                    devApproval.AssignedDate,
-                    devApproval.ApprovalID
-
-                FROM CRManagementDB.dbo.Approval devApproval
-
-                INNER JOIN CRManagementDB.dbo.WorkflowStep devStep
-                    ON devStep.StepID = devApproval.StepID
-
-                WHERE devApproval.CRID = finalApproval.CRID
-                  AND devStep.StepOrder = @DeveloperImplementationStepOrder
-                  AND devStep.WorkflowID = @WorkflowID
-                  AND devStep.Active = 1
-                  AND devApproval.Active = 1
-                  AND devApproval.AssignedTo IS NOT NULL
-
-                ORDER BY
-                    devApproval.AssignedDate DESC,
-                    devApproval.ApprovalID DESC
-
-            ) developerApproval
-
-            WHERE finalStep.StepOrder = @FinalApprovalStepOrder
-              AND finalStep.WorkflowID = @WorkflowID
-              AND finalStep.Active = 1
-              AND finalApproval.IsApproved = 1
-              AND finalApproval.Active = 1
-              AND developerApproval.AssignedTo IS NOT NULL";
+                    SELECT
+                        finalApproval.ApprovalID,
+                        finalApproval.CRID,
+                        finalApproval.StepID AS FinalApprovalStepID,
+                        finalApproval.ApprovalDate,
+                        developerApproval.AssignedTo AS DeveloperAssignedTo
+                    FROM CRManagementDB.dbo.Approval finalApproval
+                    INNER JOIN CRManagementDB.dbo.WorkflowStep finalStep
+                        ON finalStep.StepID = finalApproval.StepID
+                    OUTER APPLY
+                    (
+                        SELECT TOP 1
+                            devApproval.AssignedTo,
+                            devApproval.AssignedDate,
+                            devApproval.ApprovalID
+                        FROM CRManagementDB.dbo.Approval devApproval
+                        INNER JOIN CRManagementDB.dbo.WorkflowStep devStep
+                            ON devStep.StepID = devApproval.StepID
+                        WHERE devApproval.CRID = finalApproval.CRID
+                          AND devStep.StepOrder = @DeveloperImplementationStepOrder
+                          AND devStep.WorkflowID = @WorkflowID
+                          AND devStep.Active = 1
+                          AND devApproval.Active = 1
+                          AND devApproval.AssignedTo IS NOT NULL
+                        ORDER BY
+                            devApproval.AssignedDate DESC,
+                            devApproval.ApprovalID DESC
+                    ) developerApproval
+                    WHERE finalStep.StepOrder = @FinalApprovalStepOrder
+                      AND finalStep.WorkflowID = @WorkflowID
+                      AND finalStep.Active = 1
+                      AND finalApproval.IsApproved = 1
+                      AND finalApproval.Active = 1
+                      AND developerApproval.AssignedTo IS NOT NULL";
 
                 var parameters = new DynamicParameters();
-
-                parameters.Add(
-                    "@FinalApprovalStepOrder",
-                    FinalApprovalStepOrder);
-
+                parameters.Add("@FinalApprovalStepOrder", FinalApprovalStepOrder);
                 parameters.Add(
                     "@DeveloperImplementationStepOrder",
                     DeveloperImplementationStepOrder);
-
                 parameters.Add("@WorkflowID", WorkflowID);
 
-                var table = _connectionService.ReturnWithPara(
-                    query,
-                    parameters);
+                var table = _connectionService.ReturnWithPara(query, parameters);
 
                 var approvedRows = table.AsEnumerable()
                     .Select(row => new ApprovalForLiveRow
@@ -1882,15 +1488,8 @@ namespace VF_CR_Management_System.EmailService
                     })
                     .ToList();
 
-                Console.WriteLine(
-                    $"[ApprovalForLive] Approved records found: {approvedRows.Count}");
-
                 if (!approvedRows.Any())
-                {
-                    Console.WriteLine(
-                        "[ApprovalForLive] No notifications required.");
                     return;
-                }
 
                 var crIds = approvedRows
                     .Select(x => x.CRID)
@@ -1910,7 +1509,6 @@ namespace VF_CR_Management_System.EmailService
                     .ToList();
 
                 var userLookup = GetUsers(allUserNames);
-
                 var priorityLookup = GetPriorities();
                 var moduleLookup = GetModules();
                 var divisionLookup = GetDivisions();
@@ -1919,26 +1517,14 @@ namespace VF_CR_Management_System.EmailService
                 {
                     try
                     {
-                        Console.WriteLine(
-                            $"[ApprovalForLive] Processing CRID={approval.CRID}, " +
-                            $"ApprovalID={approval.ApprovalID}, " +
-                            $"Developer={approval.DeveloperAssignedTo}");
-
-                        if (!crLookup.TryGetValue(
-                                approval.CRID,
-                                out var cr))
-                        {
-                            Console.WriteLine(
-                                $"[ApprovalForLive] Change Request not found: {approval.CRID}");
+                        if (!crLookup.TryGetValue(approval.CRID, out var cr))
                             continue;
-                        }
 
                         var developerUserName =
                             approval.DeveloperAssignedTo.ToString();
 
                         if (!userLookup.TryGetValue(
-                                developerUserName,
-                                out var developerUser) ||
+                                developerUserName, out var developerUser) ||
                             string.IsNullOrWhiteSpace(developerUser.Email))
                         {
                             Console.WriteLine(
@@ -1946,7 +1532,6 @@ namespace VF_CR_Management_System.EmailService
                             continue;
                         }
 
-                        // Prevent duplicate notifications.
                         if (IsNotificationAlreadySent(
                                 approval.CRID,
                                 approval.DeveloperAssignedTo,
@@ -1954,38 +1539,28 @@ namespace VF_CR_Management_System.EmailService
                                 "ApprovalForLive"))
                         {
                             Console.WriteLine(
-                                $"[ApprovalForLive] Already notified. " +
-                                $"CRID={approval.CRID}, " +
-                                $"Developer={approval.DeveloperAssignedTo}");
+                                $"[ApprovalForLive] Already notified. CRID={approval.CRID}");
                             continue;
                         }
 
                         PopulateChangeRequest(
-                            cr,
-                            userLookup,
-                            priorityLookup,
-                            moduleLookup,
-                            divisionLookup);
+                            cr, userLookup, priorityLookup,
+                            moduleLookup, divisionLookup);
 
-                        cr.ApproverUserName =
-                            $"{developerUser.UserName} - {developerUser.FullName}";
+                        cr.ApproverUserName = GetRecipientName(
+                            approval.DeveloperAssignedTo, userLookup);
 
                         var emailRequest = new EmailRequest
                         {
                             To = developerUser.Email,
-                            Subject =
-                                "CR Management System | Final Approval Granted - Live Deployment",
+                            Subject = "CR Management System | Final Approval Granted - Live Deployment",
                             TemplateName = ApprovalForLiveTemplate,
                             Model = approval.CRID,
                             CrModel = cr
                         };
 
-                        Console.WriteLine(
-                            $"[ApprovalForLive] Sending email to {developerUser.Email}");
-
                         await _emailService.SendAsync(emailRequest);
 
-                        // Log only after successful email sending.
                         InsertEmailNotification(
                             approval.CRID,
                             approval.DeveloperAssignedTo,
@@ -1994,21 +1569,15 @@ namespace VF_CR_Management_System.EmailService
                             "ApprovalForLive");
 
                         Console.WriteLine(
-                            $"[ApprovalForLive] Email sent successfully. " +
-                            $"CRID={approval.CRID}, " +
-                            $"ApprovalID={approval.ApprovalID}, " +
-                            $"Recipient={developerUser.Email}");
+                            $"[ApprovalForLive] Email sent. CRID={approval.CRID}, " +
+                            $"To={developerUser.Email}");
                     }
                     catch (Exception ex)
                     {
                         Console.WriteLine(
-                            $"[ApprovalForLive] Error for ApprovalID=" +
-                            $"{approval.ApprovalID}: {ex}");
+                            $"[ApprovalForLive] Error for ApprovalID={approval.ApprovalID}: {ex}");
                     }
                 }
-
-                Console.WriteLine(
-                    "[ApprovalForLive] Notification process completed.");
             }
             catch (Exception ex)
             {
@@ -2017,20 +1586,10 @@ namespace VF_CR_Management_System.EmailService
             }
         }
 
-
         // ---------------------------------------------------------
-        // SUCCESSFULLY DEPLOYED NOTIFICATION
-        //
-        // Condition:
-        // StepOrder = 10 - Release Closure
-        // IsApproved = 1
-        //
-        // Recipients:
-        // All distinct employees assigned to any approval step
-        // for the same CRID throughout the workflow.
-        //
-        // Template:
-        // SuccessfullyDeployed.cshtml
+        // 9. SUCCESSFULLY DEPLOYED
+        // Trigger: Step 10 approved
+        // Recipients: All distinct employees assigned to the CR
         // ---------------------------------------------------------
 
         public async Task SendSuccessfullyDeployedNotification()
@@ -2040,35 +1599,29 @@ namespace VF_CR_Management_System.EmailService
                 Console.WriteLine(
                     "[SuccessfullyDeployed] Starting notification process.");
 
-                // 1. Get completed Release Closure approvals.
                 var completionQuery = @"
-            SELECT
-                a.ApprovalID,
-                a.CRID,
-                a.StepID AS ReleaseClosureStepID,
-                a.ApprovalDate
-            FROM CRManagementDB.dbo.Approval a
-            INNER JOIN CRManagementDB.dbo.WorkflowStep ws
-                ON ws.StepID = a.StepID
-            WHERE ws.StepOrder = @ReleaseClosureStepOrder
-              AND ws.WorkflowID = @WorkflowID
-              AND ws.Active = 1
-              AND a.IsApproved = 1
-              AND a.Active = 1";
+                    SELECT
+                        a.ApprovalID,
+                        a.CRID,
+                        a.StepID AS ReleaseClosureStepID,
+                        a.ApprovalDate
+                    FROM CRManagementDB.dbo.Approval a
+                    INNER JOIN CRManagementDB.dbo.WorkflowStep ws
+                        ON ws.StepID = a.StepID
+                    WHERE ws.StepOrder = @ReleaseClosureStepOrder
+                      AND ws.WorkflowID = @WorkflowID
+                      AND ws.Active = 1
+                      AND a.IsApproved = 1
+                      AND a.Active = 1";
 
                 var completionParameters = new DynamicParameters();
-
                 completionParameters.Add(
                     "@ReleaseClosureStepOrder",
                     ReleaseClosureStepOrder);
-
-                completionParameters.Add(
-                    "@WorkflowID",
-                    WorkflowID);
+                completionParameters.Add("@WorkflowID", WorkflowID);
 
                 var completionTable = _connectionService.ReturnWithPara(
-                    completionQuery,
-                    completionParameters);
+                    completionQuery, completionParameters);
 
                 var completedRows = completionTable.AsEnumerable()
                     .Select(row => new ReleaseClosureRow
@@ -2083,50 +1636,37 @@ namespace VF_CR_Management_System.EmailService
                     })
                     .ToList();
 
-                Console.WriteLine(
-                    $"[SuccessfullyDeployed] Completed approvals found: {completedRows.Count}");
-
                 if (!completedRows.Any())
                 {
                     Console.WriteLine(
                         "[SuccessfullyDeployed] No completed CRs found.");
-
                     return;
                 }
 
-                // 2. Get distinct CRIDs.
                 var crIds = completedRows
                     .Select(x => x.CRID)
                     .Distinct()
                     .ToList();
 
-                // 3. Get ALL employees assigned to any step of each CR.
-                //
-                // Important:
-                // We intentionally do not filter Approval.Active here.
-                // This includes previous assignees whose approval records
-                // may have been deactivated after reassignment.
                 var recipientQuery = @"
-            SELECT DISTINCT
-                a.CRID,
-                a.AssignedTo AS EmpNo
-            FROM CRManagementDB.dbo.Approval a
-            INNER JOIN CRManagementDB.dbo.WorkflowStep ws
-                ON ws.StepID = a.StepID
-            WHERE a.CRID IN @CRIds
-              AND ws.WorkflowID = @WorkflowID
-              AND ws.Active = 1
-              AND a.AssignedTo IS NOT NULL
-              AND a.AssignedTo > 0";
+                    SELECT DISTINCT
+                        a.CRID,
+                        a.AssignedTo AS EmpNo
+                    FROM CRManagementDB.dbo.Approval a
+                    INNER JOIN CRManagementDB.dbo.WorkflowStep ws
+                        ON ws.StepID = a.StepID
+                    WHERE a.CRID IN @CRIds
+                      AND ws.WorkflowID = @WorkflowID
+                      AND ws.Active = 1
+                      AND a.AssignedTo IS NOT NULL
+                      AND a.AssignedTo > 0";
 
                 var recipientParameters = new DynamicParameters();
-
                 recipientParameters.Add("@CRIds", crIds);
                 recipientParameters.Add("@WorkflowID", WorkflowID);
 
                 var recipientTable = _connectionService.ReturnWithPara(
-                    recipientQuery,
-                    recipientParameters);
+                    recipientQuery, recipientParameters);
 
                 var recipients = recipientTable.AsEnumerable()
                     .Select(row => new CompletionRecipientRow
@@ -2136,23 +1676,15 @@ namespace VF_CR_Management_System.EmailService
                     })
                     .ToList();
 
-                Console.WriteLine(
-                    $"[SuccessfullyDeployed] Assigned employee records found: {recipients.Count}");
-
                 if (!recipients.Any())
                 {
                     Console.WriteLine(
                         "[SuccessfullyDeployed] No assigned employees found.");
-
                     return;
                 }
 
-                // 4. Get all Change Requests.
                 var crLookup = GetChangeRequests(crIds);
 
-                // 5. Get all employee numbers.
-                // Include requester usernames as well, in case the requester
-                // is not assigned to an approval step.
                 var allUserNames = recipients
                     .Select(x => x.EmpNo.ToString())
                     .Union(
@@ -2164,32 +1696,18 @@ namespace VF_CR_Management_System.EmailService
                     .ToList();
 
                 var userLookup = GetUsers(allUserNames);
-
-                // 6. Get reference data.
                 var priorityLookup = GetPriorities();
                 var moduleLookup = GetModules();
                 var divisionLookup = GetDivisions();
 
-                // 7. Process each completed CR.
                 foreach (var completedApproval in completedRows)
                 {
                     try
                     {
-                        Console.WriteLine(
-                            $"[SuccessfullyDeployed] Processing CRID={completedApproval.CRID}, " +
-                            $"ApprovalID={completedApproval.ApprovalID}");
-
                         if (!crLookup.TryGetValue(
-                                completedApproval.CRID,
-                                out var cr))
-                        {
-                            Console.WriteLine(
-                                $"[SuccessfullyDeployed] CR not found: {completedApproval.CRID}");
-
+                                completedApproval.CRID, out var cr))
                             continue;
-                        }
 
-                        // Get all unique recipients for this CR.
                         var crRecipients = recipients
                             .Where(x => x.CRID == completedApproval.CRID)
                             .Select(x => x.EmpNo)
@@ -2197,45 +1715,27 @@ namespace VF_CR_Management_System.EmailService
                             .ToList();
 
                         if (!crRecipients.Any())
-                        {
-                            Console.WriteLine(
-                                $"[SuccessfullyDeployed] No recipients for CRID={completedApproval.CRID}");
-
                             continue;
-                        }
 
-                        // Populate CR details once for this CR.
                         PopulateChangeRequest(
-                            cr,
-                            userLookup,
-                            priorityLookup,
-                            moduleLookup,
-                            divisionLookup);
+                            cr, userLookup, priorityLookup,
+                            moduleLookup, divisionLookup);
 
-                        // 8. Send an email to every assigned employee.
                         foreach (var empNo in crRecipients)
                         {
                             try
                             {
                                 var userName = empNo.ToString();
 
-                                // Get recipient details.
                                 if (!userLookup.TryGetValue(
-                                        userName,
-                                        out var recipientUser) ||
+                                        userName, out var recipientUser) ||
                                     string.IsNullOrWhiteSpace(recipientUser.Email))
                                 {
                                     Console.WriteLine(
-                                        $"[SuccessfullyDeployed] Active user/email not found: {userName}");
-
+                                        $"[SuccessfullyDeployed] User/email not found: {userName}");
                                     continue;
                                 }
 
-                                // 9. Prevent duplicate notifications.
-                                //
-                                // Uses the Release Closure StepID and notification type.
-                                // Each employee receives this notification only once
-                                // for the same CRID.
                                 if (IsNotificationAlreadySent(
                                         completedApproval.CRID,
                                         empNo,
@@ -2245,38 +1745,23 @@ namespace VF_CR_Management_System.EmailService
                                     Console.WriteLine(
                                         $"[SuccessfullyDeployed] Already notified. " +
                                         $"CRID={completedApproval.CRID}, EmpNo={empNo}");
-
                                     continue;
                                 }
 
-                                // Set recipient name for templates that use
-                                // ApproverUserName.
-                                cr.ApproverUserName =
-                                    $"{recipientUser.UserName} - {recipientUser.FullName}";
+                                cr.ApproverUserName = GetRecipientName(
+                                    empNo, userLookup);
 
                                 var emailRequest = new EmailRequest
                                 {
                                     To = recipientUser.Email,
-
-                                    Subject =
-                                        "CR Management System | Change Request Successfully Deployed",
-
+                                    Subject = "CR Management System | Change Request Successfully Deployed",
                                     TemplateName = SuccessfullyDeployedTemplate,
-
                                     Model = completedApproval.CRID,
-
                                     CrModel = cr
                                 };
 
-                                Console.WriteLine(
-                                    $"[SuccessfullyDeployed] Sending email to " +
-                                    $"{recipientUser.Email} (EmpNo: {empNo})");
-
-                                // 10. Send email.
                                 await _emailService.SendAsync(emailRequest);
 
-                                // 11. Insert notification record only after
-                                // successful email sending.
                                 InsertEmailNotification(
                                     completedApproval.CRID,
                                     empNo,
@@ -2285,11 +1770,8 @@ namespace VF_CR_Management_System.EmailService
                                     "SuccessfullyDeployed");
 
                                 Console.WriteLine(
-                                    $"[SuccessfullyDeployed] Email sent successfully. " +
-                                    $"CRID={completedApproval.CRID}, " +
-                                    $"ApprovalID={completedApproval.ApprovalID}, " +
-                                    $"EmpNo={empNo}, " +
-                                    $"To={recipientUser.Email}");
+                                    $"[SuccessfullyDeployed] Email sent. " +
+                                    $"CRID={completedApproval.CRID}, EmpNo={empNo}");
                             }
                             catch (Exception ex)
                             {
@@ -2306,9 +1788,6 @@ namespace VF_CR_Management_System.EmailService
                             $"{completedApproval.CRID}: {ex}");
                     }
                 }
-
-                Console.WriteLine(
-                    "[SuccessfullyDeployed] Notification process completed.");
             }
             catch (Exception ex)
             {
@@ -2317,18 +1796,19 @@ namespace VF_CR_Management_System.EmailService
             }
         }
 
-
-
-
         // ---------------------------------------------------------
-        // 5. ASSIGNED NOTIFICATION METHODS
+        // 10. IApprovalNotifier INTERFACE METHODS
         // ---------------------------------------------------------
 
         public async Task NotifyDivisionHeadApprovalAssignedAsync(
-            int crId, int approvalId, int assignedToUserId)
+            int crId,
+            int approvalId,
+            int assignedToUserId)
         {
             await NotifyStepAssignedAsync(
-                crId, approvalId, assignedToUserId,
+                crId,
+                approvalId,
+                assignedToUserId,
                 DivisionHeadStepOrder,
                 DivisionHeadApprovalTemplate,
                 "CR Management System | Pending Division Head Approval",
@@ -2336,47 +1816,64 @@ namespace VF_CR_Management_System.EmailService
         }
 
         public async Task NotifyAssessmentAssignedAsync(
-            int crId, int approvalId, int assignedToUserId)
+            int crId,
+            int approvalId,
+            int assignedToUserId)
         {
             await NotifyStepAssignedAsync(
-                crId, approvalId, assignedToUserId,
+                crId,
+                approvalId,
+                assignedToUserId,
                 DeveloperDocumentationStepOrder,
                 AssessmentTemplate,
                 "CR Management System | Developer Documentation Assigned",
                 "AssessmentAssigned");
         }
 
-
-        public Task NotifyTesterAssignedAsync(
+        public async Task NotifyTesterAssignedAsync(
             int crId,
             int approvalId,
             int assignedToUserId)
         {
-            Console.WriteLine(
-                $"[TesterAssignment] Immediate notification skipped. " +
-                $"CRID={crId}, ApprovalID={approvalId}. " +
-                "Email will be sent after StepOrder 7 is approved.");
-
-            return Task.CompletedTask;
+            await NotifyStepAssignedAsync(
+                crId,
+                approvalId,
+                assignedToUserId,
+                TestingStepOrder,
+                TesterTemplate,
+                "CR Management System | Testing Assignment",
+                "TesterAssigned");
         }
 
-
         public async Task NotifySecurityAssignedAsync(
-            int crId, int approvalId, int assignedToUserId)
+            int crId,
+            int approvalId,
+            int assignedToUserId)
         {
             await NotifyStepAssignedAsync(
-                crId, approvalId, assignedToUserId,
+                crId,
+                approvalId,
+                assignedToUserId,
                 SecurityStepOrder,
                 SecurityTemplate,
                 "CR Management System | IS Security Approval Required",
                 "SecurityAssigned");
         }
 
+        // ---------------------------------------------------------
+        // 11. ADDITIONAL ASSIGNED NOTIFICATION METHODS
+        // These are class methods, not IApprovalNotifier members.
+        // ---------------------------------------------------------
+
         public async Task NotifyDivisionHeadSecurityApprovalAssignedAsync(
-            int crId, int approvalId, int assignedToUserId)
+            int crId,
+            int approvalId,
+            int assignedToUserId)
         {
             await NotifyStepAssignedAsync(
-                crId, approvalId, assignedToUserId,
+                crId,
+                approvalId,
+                assignedToUserId,
                 DivisionHeadSecurityStepOrder,
                 DivisionHeadSecurityApprovalTemplate,
                 "CR Management System | Pending Division Head Security Approval",
@@ -2384,10 +1881,14 @@ namespace VF_CR_Management_System.EmailService
         }
 
         public async Task NotifyDeveloperImplementationAssignedAsync(
-            int crId, int approvalId, int assignedToUserId)
+            int crId,
+            int approvalId,
+            int assignedToUserId)
         {
             await NotifyStepAssignedAsync(
-                crId, approvalId, assignedToUserId,
+                crId,
+                approvalId,
+                assignedToUserId,
                 DeveloperImplementationStepOrder,
                 DeveloperImplementationApprovalTemplate,
                 "CR Management System | Development Approved - Implementation Required",
@@ -2395,7 +1896,7 @@ namespace VF_CR_Management_System.EmailService
         }
 
         // ---------------------------------------------------------
-        // 6. COMMON ASSIGNED NOTIFICATION METHOD
+        // 12. COMMON ASSIGNED NOTIFICATION METHOD
         // ---------------------------------------------------------
 
         private async Task NotifyStepAssignedAsync(
@@ -2470,7 +1971,10 @@ namespace VF_CR_Management_System.EmailService
                     return;
                 }
 
-                var userNames = new List<string> { assignedToUserName };
+                var userNames = new List<string>
+                {
+                    assignedToUserName
+                };
 
                 if (!string.IsNullOrWhiteSpace(cr.UserName))
                     userNames.Add(cr.UserName);
@@ -2488,6 +1992,8 @@ namespace VF_CR_Management_System.EmailService
                     return;
                 }
 
+                // All assigned notifications use the same notification type.
+                // The actual workflow StepID differentiates the notification.
                 if (IsNotificationAlreadySent(
                         crId,
                         assignedToUserId,
@@ -2506,6 +2012,9 @@ namespace VF_CR_Management_System.EmailService
                     GetPriorities(),
                     GetModules(),
                     GetDivisions());
+
+                cr.ApproverUserName = GetRecipientName(
+                    assignedToUserId, userLookup);
 
                 var request = new EmailRequest
                 {
@@ -2537,7 +2046,7 @@ namespace VF_CR_Management_System.EmailService
         }
 
         // ---------------------------------------------------------
-        // 7. CHANGE REQUEST DISPLAY PROPERTIES
+        // 13. CHANGE REQUEST DISPLAY PROPERTIES
         // ---------------------------------------------------------
 
         private void PopulateChangeRequest(
@@ -2562,20 +2071,129 @@ namespace VF_CR_Management_System.EmailService
                 ? priorityName
                 : "-";
 
+            // AssignedBy side: the original requester's display name.
+            // Bind in templates as @Model.RequestedBy
             if (!string.IsNullOrWhiteSpace(cr.UserName) &&
                 userLookup.TryGetValue(cr.UserName, out var requester))
             {
-                cr.RequestedBy =
-                    $"{cr.UserName} - {requester.FullName}";
+                cr.RequestedBy = string.IsNullOrWhiteSpace(requester.FullName)
+                    ? cr.UserName
+                    : $"{cr.UserName} - {requester.FullName}";
             }
             else
             {
                 cr.RequestedBy = cr.UserName ?? "-";
             }
+
+            // AssignedTo side (per workflow step): fills every per-step
+            // name property already on ChangeRequest so any template can
+            // bind directly to @Model.AssessmentUserName,
+            // @Model.SecurityUserName, @Model.TesterUserName, etc.
+            PopulateApprovalChainNames(cr);
         }
 
         // ---------------------------------------------------------
-        // 8. WORKFLOW STEP HELPERS
+        // 13b. APPROVAL CHAIN NAME BINDING (AssignedTo per step)
+        // ---------------------------------------------------------
+        // Populates the step-specific name properties that already live
+        // on ChangeRequest, using the latest Approval.AssignedTo per
+        // StepOrder (same "most recent row wins" pattern used by the
+        // OUTER APPLY ... ORDER BY AssignedDate DESC, ApprovalID DESC
+        // queries elsewhere in this class).
+        //
+        // After this runs, templates can bind directly to:
+        //   @Model.ApproverUserName        -> Division Head approval (step 1)
+        //   @Model.AssessmentUserName      -> Developer documentation (step 2)
+        //   @Model.TestingUserName / TesterUserName -> Testing (step 3)
+        //   @Model.SecurityUserName / ISOfficerUserName -> IS Security (step 5)
+        //   @Model.ImplementerUserName     -> Developer implementation (step 7)
+        //   @Model.TestingApproverUserName -> Division Head testing approval (step 8)
+        //   @Model.FinalApproverUserName   -> Final Approval (step 9)
+        //
+        // NOTE: at each send-site, the line
+        //     cr.ApproverUserName = GetRecipientName(approval.AssignedTo, userLookup);
+        // runs AFTER PopulateChangeRequest and intentionally overrides
+        // ApproverUserName with "whoever must act right now" so the
+        // "Dear @Model.ApproverUserName," greeting is always correct for
+        // that specific email. Leave that override in place at each call
+        // site — do not remove it.
+        private void PopulateApprovalChainNames(ChangeRequest cr)
+        {
+            if (cr == null || cr.CRID <= 0)
+                return;
+
+            var query = @"
+                SELECT
+                    ws.StepOrder,
+                    a.AssignedTo,
+                    a.AssignedDate,
+                    a.ApprovalID
+                FROM CRManagementDB.dbo.Approval a
+                INNER JOIN CRManagementDB.dbo.WorkflowStep ws
+                    ON ws.StepID = a.StepID
+                WHERE a.CRID = @CRID
+                  AND a.Active = 1
+                  AND ws.Active = 1
+                  AND ws.WorkflowID = @WorkflowID
+                  AND a.AssignedTo IS NOT NULL
+                  AND a.AssignedTo > 0";
+
+            var parameters = new DynamicParameters();
+            parameters.Add("@CRID", cr.CRID);
+            parameters.Add("@WorkflowID", WorkflowID);
+
+            var table = _connectionService.ReturnWithPara(query, parameters);
+
+            if (table.Rows.Count == 0)
+                return;
+
+            var rows = table.AsEnumerable()
+                .Select(r => new
+                {
+                    StepOrder = Convert.ToInt32(r["StepOrder"]),
+                    AssignedTo = Convert.ToInt32(r["AssignedTo"]),
+                    AssignedDate = r["AssignedDate"] == DBNull.Value
+                        ? (DateTime?)null
+                        : Convert.ToDateTime(r["AssignedDate"]),
+                    ApprovalID = Convert.ToInt32(r["ApprovalID"])
+                })
+                .ToList();
+
+            // Latest AssignedTo per StepOrder.
+            var latestByStep = rows
+                .GroupBy(r => r.StepOrder)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.OrderByDescending(x => x.AssignedDate ?? DateTime.MinValue)
+                          .ThenByDescending(x => x.ApprovalID)
+                          .First()
+                          .AssignedTo);
+
+            var empNos = latestByStep.Values
+                .Select(x => x.ToString())
+                .Distinct()
+                .ToList();
+
+            var userLookup = GetUsers(empNos);
+
+            string NameFor(int stepOrder) =>
+                latestByStep.TryGetValue(stepOrder, out var empNo)
+                    ? GetRecipientName(empNo, userLookup)
+                    : null;
+
+            cr.ApproverUserName = NameFor(DivisionHeadStepOrder) ?? cr.ApproverUserName;
+            cr.AssessmentUserName = NameFor(DeveloperDocumentationStepOrder);
+            cr.TestingUserName = NameFor(TestingStepOrder);
+            cr.TesterUserName = cr.TestingUserName;
+            cr.SecurityUserName = NameFor(SecurityStepOrder);
+            cr.ISOfficerUserName = cr.SecurityUserName;
+            cr.ImplementerUserName = NameFor(DeveloperImplementationStepOrder);
+            cr.TestingApproverUserName = NameFor(DivisionHeadTestingStepOrder);
+            cr.FinalApproverUserName = NameFor(FinalApprovalStepOrder);
+        }
+
+        // ---------------------------------------------------------
+        // 14. WORKFLOW STEP HELPER
         // ---------------------------------------------------------
 
         private int GetStepIdByOrder(int stepOrder)
@@ -2591,8 +2209,7 @@ namespace VF_CR_Management_System.EmailService
             parameters.Add("@StepOrder", stepOrder);
             parameters.Add("@WorkflowID", WorkflowID);
 
-            var table = _connectionService.ReturnWithPara(
-                query, parameters);
+            var table = _connectionService.ReturnWithPara(query, parameters);
 
             if (table.Rows.Count == 0)
                 return 0;
@@ -2601,7 +2218,7 @@ namespace VF_CR_Management_System.EmailService
         }
 
         // ---------------------------------------------------------
-        // 9. CHECK EXISTING NOTIFICATIONS
+        // 15. CHECK EXISTING NOTIFICATIONS
         // ---------------------------------------------------------
 
         private bool IsNotificationAlreadySent(
@@ -2625,8 +2242,7 @@ namespace VF_CR_Management_System.EmailService
             parameters.Add("@StepID", stepId);
             parameters.Add("@NotificationType", notificationType);
 
-            var table = _connectionService.ReturnWithPara(
-                query, parameters);
+            var table = _connectionService.ReturnWithPara(query, parameters);
 
             return table.Rows.Count > 0 &&
                    Convert.ToInt32(table.Rows[0][0]) > 0;
@@ -2653,17 +2269,17 @@ namespace VF_CR_Management_System.EmailService
                   AND e.Active = 1
                   AND ws.Active = 1
                   AND ws.WorkflowID = @WorkflowID
-                  AND (
-                        e.NotificationType = 'ApprovalNotification'
-                        OR e.NotificationType IS NULL
-                      )";
+                  AND
+                  (
+                      e.NotificationType = 'ApprovalNotification'
+                      OR e.NotificationType IS NULL
+                  )";
 
             var parameters = new DynamicParameters();
             parameters.Add("@CRIds", crIds);
             parameters.Add("@WorkflowID", WorkflowID);
 
-            var table = _connectionService.ReturnWithPara(
-                query, parameters);
+            var table = _connectionService.ReturnWithPara(query, parameters);
 
             foreach (DataRow row in table.Rows)
             {
@@ -2678,7 +2294,7 @@ namespace VF_CR_Management_System.EmailService
         }
 
         // ---------------------------------------------------------
-        // 10. INSERT EMAIL NOTIFICATION
+        // 16. INSERT EMAIL NOTIFICATION
         // ---------------------------------------------------------
 
         private void InsertEmailNotification(
@@ -2722,7 +2338,7 @@ namespace VF_CR_Management_System.EmailService
         }
 
         // ---------------------------------------------------------
-        // 11. GET USERS
+        // 17. GET USERS
         // ---------------------------------------------------------
 
         private Dictionary<string, UserInfo> GetUsers(
@@ -2756,7 +2372,9 @@ namespace VF_CR_Management_System.EmailService
 
                 if (string.IsNullOrWhiteSpace(userName) ||
                     result.ContainsKey(userName))
+                {
                     continue;
+                }
 
                 var firstName = row["FirstName"]?.ToString() ?? "";
                 var lastName = row["LastName"]?.ToString() ?? "";
@@ -2773,7 +2391,7 @@ namespace VF_CR_Management_System.EmailService
         }
 
         // ---------------------------------------------------------
-        // 12. GET CHANGE REQUESTS
+        // 18. GET CHANGE REQUESTS
         // ---------------------------------------------------------
 
         private Dictionary<int, ChangeRequest> GetChangeRequests(
@@ -2814,7 +2432,7 @@ namespace VF_CR_Management_System.EmailService
         }
 
         // ---------------------------------------------------------
-        // 13. REFERENCE DATA
+        // 19. REFERENCE DATA
         // ---------------------------------------------------------
 
         private Dictionary<int, string> GetPriorities()
@@ -2884,6 +2502,28 @@ namespace VF_CR_Management_System.EmailService
             }
 
             return result;
+        }
+
+        // ---------------------------------------------------------
+        // 20. RECIPIENT NAME
+        // ---------------------------------------------------------
+
+        private string GetRecipientName(
+            int empNo,
+            Dictionary<string, UserInfo> userLookup)
+        {
+            var lookupKey = empNo.ToString();
+
+            if (userLookup != null &&
+                userLookup.TryGetValue(lookupKey, out var user))
+            {
+                if (!string.IsNullOrWhiteSpace(user.FullName))
+                    return $"{user.FullName}";   // e.g. "John Doe - 12345"
+
+                return $"{user.UserName}";        // fallback if no FullName
+            }
+
+            return empNo.ToString();   // fallback if user record not found at all
         }
     }
 }
