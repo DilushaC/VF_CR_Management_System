@@ -18,6 +18,7 @@ using VF_CR_Management_System.Business.ConnectionHandler;
 using VF_CR_Management_System.Data.Models;
 using static System.Runtime.InteropServices.JavaScript.JSType;
 using VF_CR_Management_System.Business.EmailHandler;
+using Microsoft.AspNetCore.Http;
 
 namespace VF_CR_Management_System.Business.ChangeRequestHandler
 {
@@ -27,7 +28,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
         private readonly _ConnectionService _connectionService;
         private readonly string _attachmentRootFolder;
         private readonly IApprovalNotifier _approvalNotifier;
-
+        private readonly VF_CR_Management_System.Business.EmailHandler.IEmailService _emailService;
+        private readonly IHttpContextAccessor _httpContextAccessor;
         // Whitelist of tables (and their PK column) that participate in full-row
         // before/after audit snapshots. ChangeRequest is now included here so every
         // workflow action captures ALL columns of the CR row, not just the fields
@@ -41,16 +43,19 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             (Table: "Deployment", Key: "DeploymentID")
         };
 
-        public ChangeRequestService(
-            _ConnectionService connectionService,
+        public ChangeRequestService(VF_CR_Management_System.Business.EmailHandler.IEmailService emailService,
+            _ConnectionService connectionService, IHttpContextAccessor httpContextAccessor,
             IConfiguration configuration,
             IApprovalNotifier approvalNotifier)
         {
             _connectionService = connectionService;
             _approvalNotifier = approvalNotifier;
+            _emailService = emailService;
+            _httpContextAccessor = httpContextAccessor;
             _attachmentRootFolder = configuration["AttachmentSettings:RootFolder"]
                 ?? throw new InvalidOperationException("AttachmentSettings:RootFolder is not configured.");
         }
+
         public async Task<int> CreateChangeRequestAsync(IFormCollection collection, string empId)
         {
             if (!int.TryParse(collection["StatusID"], out var statusId))
@@ -200,13 +205,45 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
                 WriteRelatedTableAuditChanges(relatedAuditBeforeCreate, newCrId, empId, "Create");
 
-                if (approvalId > 0)
+                //if (approvalId > 0)
+                //{
+                //    // Best-effort notification; NotifyDivisionHeadApprovalAssignedAsync swallows
+                //    // its own exceptions so a mail failure can never fail CR creation.
+                //    await _approvalNotifier.NotifyDivisionHeadApprovalAssignedAsync(newCrId, approvalId, approverId);
+                //}
+
+                var cr = GetChangeRequest(Convert.ToInt32(newCrId));
+
+                var RequestedUser = GetUser(empId);
+                var AssignToUser = GetUser(Convert.ToString(approverId));
+
+                cr.RequestedBy = RequestedUser.FullName;
+                cr.ApproverUserName = AssignToUser.FullName;
+
+                if (cr == null)
                 {
-                    // Best-effort notification; NotifyDivisionHeadApprovalAssignedAsync swallows
-                    // its own exceptions so a mail failure can never fail CR creation.
-                    await _approvalNotifier.NotifyDivisionHeadApprovalAssignedAsync(newCrId, approvalId, approverId);
+                    Console.WriteLine(
+                        $"[Reminder] Change Request not found: {newCrId}");
+                    return 0;
                 }
 
+                List<string> ccEmails = new List<string>
+                    {
+                    "dilushac@vallibelfinance.com",
+                    "nipunish@vallibelfinance.com" 
+                };
+                var request = new EmailRequest
+                {
+                    To = AssignToUser.Email,
+                    Subject = "Test Subject",
+                    TemplateName = "DivisionHeadApproval",
+                    ccEmailsModel = ccEmails,
+                    Model = newCrId,
+                    CrModel = cr
+                };
+
+                await _emailService.SendAsync(request);
+                //await NotifyStepAssignedAsync(newCrId, approvalId, 2, "DivisionHeadApproval", "Test Subject", "Test Log");
                 return approvalRowsAffected > 0 ? newCrId : 0;
 
             }
@@ -215,6 +252,111 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             return newCrId;
         }
+
+        private class UserInfo
+        {
+            public string UserName { get; set; }
+            public string FullName { get; set; }
+            public string Email { get; set; }
+        }
+
+        private UserInfo? GetUser(string userName)
+        {
+            if (string.IsNullOrWhiteSpace(userName))
+                return null;
+
+            var query = @"
+                    SELECT TOP 1
+                        UserName,
+                        FirstName,
+                        LastName,
+                        Email
+                    FROM UserManagementRevamp.dbo.Users
+                    WHERE UserName = @UserName
+                      AND IsActive = 1;";
+
+            var parameters = new DynamicParameters();
+            parameters.Add("@UserName", userName);
+
+            var table = _connectionService.ReturnWithPara2(
+                query, parameters);
+
+            if (table == null || table.Rows.Count == 0)
+                return null;
+
+            DataRow row = table.Rows[0];
+
+            var firstName = row["FirstName"]?.ToString() ?? "";
+            var lastName = row["LastName"]?.ToString() ?? "";
+
+            return new UserInfo
+            {
+                UserName = row["UserName"]?.ToString(),
+                FullName = $"{firstName} {lastName}".Trim(),
+                Email = row["Email"]?.ToString()
+            };
+        }
+
+        private const int WorkflowID = 3;
+
+
+        private ChangeRequest? GetChangeRequest(int crId)
+        {
+            try
+            {
+                var query = @"
+        SELECT TOP 1
+            CRID,
+            CRNumber,
+            ChangeTitle,
+            D.DivisionName AS Division,
+            M.ModuleName AS Module,
+            P.PriorityName AS Priority,
+            RequestedDate,
+            RequesterUserName AS UserName
+        FROM CRManagementDB.dbo.ChangeRequest AS CR
+		INNER JOIN Division  AS D ON D.DivisionID = CR.DivisionID
+		INNER JOIN Module AS M ON M.ModuleID = CR.ModuleID
+		INNER JOIN Priority AS P ON P.PriorityID = CR.PriorityID
+        WHERE CRID = @CRID
+          AND  CR.Active = 1
+        ORDER BY CRID DESC;";
+
+                var parameters = new DynamicParameters();
+                parameters.Add("@CRID", crId);
+
+                return _connectionService.Query<ChangeRequest>(
+                    query, parameters
+                ).FirstOrDefault();
+            }
+            catch (Exception ex)
+            {
+
+                throw;
+            }
+        }
+
+        private int GetStepIdByOrder(int stepOrder)
+        {
+            var query = @"
+                SELECT TOP 1 StepID
+                FROM CRManagementDB.dbo.WorkflowStep
+                WHERE StepOrder = @StepOrder
+                  AND WorkflowID = @WorkflowID
+                  AND Active = 1";
+
+            var parameters = new DynamicParameters();
+            parameters.Add("@StepOrder", stepOrder);
+            parameters.Add("@WorkflowID", WorkflowID);
+
+            var table = _connectionService.ReturnWithPara(query, parameters);
+
+            if (table.Rows.Count == 0)
+                return 0;
+
+            return Convert.ToInt32(table.Rows[0]["StepID"]);
+        }
+
 
         public async Task<ChangeRequest> GetChangeRequestByIdAsync(int crId)
         {
@@ -479,7 +621,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             var result = _connectionService.ExecuteScalar(sql, new { CRID = crId, StepID = assignStepId });
             return result != null && result != DBNull.Value ? result.ToString() : null;
         }
-
         public async Task<bool> UpdateChangeRequestAsync(int crId, IFormCollection collection, string userName, string empId)
         {
             var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
@@ -615,6 +756,38 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             }
 
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empId, "Update");
+
+            var cr = GetChangeRequest(Convert.ToInt32(crId));
+
+            var RequestedUser = GetUser(empId);
+            var AssignToUser = GetUser(Convert.ToString(approverId));
+
+            cr.RequestedBy = RequestedUser.FullName;
+            cr.ApproverUserName = AssignToUser.FullName;
+
+            if (cr == null)
+            {
+                Console.WriteLine(
+                    $"[Reminder] Change Request not found: {crId}");
+                return false;
+            }
+
+            List<string> ccEmails = new List<string>
+                    {
+                    "dilushac@vallibelfinance.com",
+                    "nipunish@vallibelfinance.com"
+                };
+            var request = new EmailRequest
+            {
+                To = AssignToUser.Email,
+                Subject = "Test Subject",
+                TemplateName = "DivisionHeadApproval",
+                ccEmailsModel = ccEmails,
+                Model = crId,
+                CrModel = cr
+            };
+
+            await _emailService.SendAsync(request);
             return true;
         }
         private static bool IsDuplicateCrNumberError(Exception ex)

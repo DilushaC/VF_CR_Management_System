@@ -20,7 +20,7 @@ builder.Services.AddControllersWithViews(options =>
 {
     options.Filters.Add<SessionCheckAttribute>();
 });
-
+builder.Services.AddHttpContextAccessor();
 Log.Logger = new LoggerConfiguration()
     .MinimumLevel.Information()
     .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)

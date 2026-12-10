@@ -20,4 +20,11 @@
     <ProjectReference Include="..\VF_CR_Management_System.Data\VF_CR_Management_System.Data.csproj" />
   </ItemGroup>
 
+	<ItemGroup>
+		<Content Include="..\VF_CR_Management_System.Data\EmailTemplates\**\*.cshtml"
+				 Link="EmailTemplates\%(RecursiveDir)%(Filename)%(Extension)">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</Content>
+	</ItemGroup>
+
 </Project>
