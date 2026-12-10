@@ -2183,7 +2183,95 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             }
 
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empId, "CreateAssessment");
-            return true;
+
+            // Send email only when Assessment is submitted
+            if (isSubmit)
+            {
+                var cr = GetChangeRequest(crId);
+
+                if (cr == null)
+                {
+                    Console.WriteLine(
+                        $"[Assessment] Change Request not found: {crId}");
+                    return false;
+                }
+
+                // RequestedBy = Assessment created/submitted user
+                var requestedUser = GetUser(empId);
+
+                // ApproverUserName = StepOrder 1 AssignedTo user
+                const string getStep1AssignedToSql = @"
+                    SELECT TOP (1)
+                        A.AssignedTo
+                    FROM Approval A
+                    INNER JOIN WorkflowStep WS
+                        ON WS.StepID = A.StepID
+                    INNER JOIN Workflow W
+                        ON W.WorkflowID = WS.WorkflowID
+                    WHERE A.CRID = @CRID
+                      AND WS.StepOrder = 1
+                      AND WS.Active = 1
+                      AND W.WorkflowName = 'Development CR Workflow'
+                      AND W.Active = 1
+                      AND A.Active = 1
+                    ORDER BY A.ApprovalID DESC;";
+
+                var step1Parameters = new DynamicParameters();
+                step1Parameters.Add("@CRID", crId);
+
+                var step1AssignedToObj =
+                    _connectionService.ExecuteScalar(
+                        getStep1AssignedToSql,
+                        step1Parameters);
+
+                if (step1AssignedToObj == null ||
+                    step1AssignedToObj == DBNull.Value)
+                {
+                    Console.WriteLine(
+                        $"[Assessment] StepOrder 1 AssignedTo user not found for CR: {crId}");
+                    return false;
+                }
+
+                var assignedToUser = GetUser(
+                    Convert.ToString(step1AssignedToObj));
+
+                if (requestedUser == null)
+                {
+                    Console.WriteLine(
+                        $"[Assessment] Assessment created user not found: {empId}");
+                    return false;
+                }
+
+                if (assignedToUser == null)
+                {
+                    Console.WriteLine(
+                        $"[Assessment] StepOrder 1 assigned user not found: {step1AssignedToObj}");
+                    return false;
+                }
+
+                cr.RequestedBy = requestedUser.FullName;
+                cr.ApproverUserName = assignedToUser.FullName;
+
+                List<string> ccEmails = new List<string>
+                {
+                    "dilushac@vallibelfinance.com",
+                    "nipunish@vallibelfinance.com"
+                };
+
+                var request = new EmailRequest
+                {
+                    To = assignedToUser.Email,
+                    Subject = "CR Management System | Division Head Developer Documentation Approval - Notification",
+                    TemplateName = "DivisionHeadDevDocsApproval",
+                    ccEmailsModel = ccEmails,
+                    Model = crId,
+                    CrModel = cr
+                };
+
+                await _emailService.SendAsync(request);
+            }
+
+            return assessmentRowsAffected > 0;
         }
 
         private async Task SaveAttachmentGroupAsync(
@@ -2508,11 +2596,19 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
         }
 
 
-        public async Task<bool> CreateAssessmentSecurityAsync(int crId, IFormCollection collection, string userName, string empId)
+
+        public async Task<bool> CreateAssessmentSecurityAsync(
+            int crId,
+            IFormCollection collection,
+            string userName,
+            string empId)
         {
-            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
+
+            empId = (empId ?? string.Empty).Trim();
+
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
 
             var statusValue = collection["Status"].ToString();
             bool isSubmit = statusValue == "2";
@@ -2525,22 +2621,28 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             var riskTreatmentControls = collection["RiskTreatmentControls"].ToString().Trim();
             var dependenciesImpact = collection["DependenciesImpact"].ToString().Trim();
 
-            int? changeImpactId = int.TryParse(collection["ImpactID"], out var parsedImpactId)
-                ? parsedImpactId
-                : (int?)null;
+            int? changeImpactId = int.TryParse(
+                collection["ImpactID"], out var parsedImpactId)
+                    ? parsedImpactId
+                    : (int?)null;
 
             if (isSubmit)
             {
                 if (string.IsNullOrWhiteSpace(riskAssessment))
                     throw new ArgumentException("Please fill out the Information Security Risk Assessment.");
+
                 if (string.IsNullOrWhiteSpace(securityRequirements))
                     throw new ArgumentException("Please fill out the Security Requirements.");
+
                 if (string.IsNullOrWhiteSpace(securityRisksIdentified))
                     throw new ArgumentException("Please fill out the Security Risks Identified.");
+
                 if (string.IsNullOrWhiteSpace(riskTreatmentControls))
                     throw new ArgumentException("Please fill out the Risk Treatment Controls.");
+
                 if (string.IsNullOrWhiteSpace(dependenciesImpact))
                     throw new ArgumentException("Please fill out the Dependencies Impact.");
+
                 if (changeImpactId == null)
                     throw new ArgumentException("Please select a Change Impact.");
 
@@ -2548,24 +2650,27 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     throw new ArgumentException("Employee number is required.");
             }
 
-            empId = (empId ?? string.Empty).Trim();
 
             if (!isSubmit)
             {
-                // Draft save: just persist the fields and status, no workflow step movement.
                 const string getStatusIdSql = @"
                     SELECT TOP 1 StatusID
                     FROM [CRManagementDB].[dbo].[CRStatus]
-                    WHERE StatusName = @StatusName AND Active = 1";
+                    WHERE StatusName = @StatusName
+                      AND Active = 1";
 
-                var statusIdObj = _connectionService.ExecuteScalar(getStatusIdSql, new { StatusName = targetStatusName });
+                var statusIdObj = _connectionService.ExecuteScalar(
+                    getStatusIdSql,
+                    new { StatusName = targetStatusName });
+
                 if (statusIdObj == null || statusIdObj == DBNull.Value)
-                    throw new InvalidOperationException($"Status '{targetStatusName}' was not found or is inactive in CRStatus table.");
+                    throw new InvalidOperationException(
+                        $"Status '{targetStatusName}' was not found or is inactive.");
 
                 int draftStatusId = Convert.ToInt32(statusIdObj);
 
                 const string updateCrSql = @"
-                    UPDATE ChangeRequest
+                    UPDATE [CRManagementDB].[dbo].[ChangeRequest]
                     SET RiskAssessment = @RiskAssessment,
                         SecurityRequirements = @SecurityRequirements,
                         SecurityRisksIdentified = @SecurityRisksIdentified,
@@ -2573,9 +2678,11 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                         DependenciesImpact = @DependenciesImpact,
                         ImpactID = @ImpactID,
                         StatusID = @StatusID
-                    WHERE CRID = @CRID AND Active = 1";
+                    WHERE CRID = @CRID
+                      AND Active = 1";
 
                 var draftParams = new DynamicParameters();
+
                 draftParams.Add("@RiskAssessment", riskAssessment);
                 draftParams.Add("@SecurityRequirements", securityRequirements);
                 draftParams.Add("@SecurityRisksIdentified", securityRisksIdentified);
@@ -2585,89 +2692,175 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 draftParams.Add("@StatusID", draftStatusId);
                 draftParams.Add("@CRID", crId);
 
-                int draftRows = _connectionService.ExecuteWithPara(updateCrSql, draftParams);
+                int draftRows = _connectionService.ExecuteWithPara(
+                    updateCrSql, draftParams);
 
-                WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empId, "SaveSecurityAssessmentDraft");
+                if (draftRows > 0)
+                {
+                    WriteRelatedTableAuditChanges(
+                        relatedAuditBefore,
+                        crId,
+                        empId,
+                        "SaveSecurityAssessmentDraft");
+                }
+
                 return draftRows > 0;
             }
 
-            // Submit path: save fields + close Security step + hand back to the original Division Head approver.
+
             const string sql = @"
+                SET NOCOUNT ON;
+
                 DECLARE @WorkflowID INT = (
-                    SELECT TOP 1 WorkflowID FROM [CRManagementDB].[dbo].[Workflow]
-                    WHERE WorkflowName = 'Development CR Workflow' AND Active = 1);
+                    SELECT TOP 1 WorkflowID
+                    FROM [CRManagementDB].[dbo].[Workflow]
+                    WHERE WorkflowName = 'Development CR Workflow'
+                      AND Active = 1
+                );
 
                 DECLARE @SecurityStepID INT = (
-                    SELECT TOP 1 StepID FROM [CRManagementDB].[dbo].[WorkflowStep]
-                    WHERE StepOrder = 5 AND WorkflowID = @WorkflowID AND Active = 1);
+                    SELECT TOP 1 StepID
+                    FROM [CRManagementDB].[dbo].[WorkflowStep]
+                    WHERE StepOrder = 5
+                      AND WorkflowID = @WorkflowID
+                      AND Active = 1
+                );
 
                 DECLARE @DivHeadStepID INT = (
-                    SELECT TOP 1 StepID FROM [CRManagementDB].[dbo].[WorkflowStep]
-                    WHERE StepOrder = 1 AND WorkflowID = @WorkflowID AND Active = 1);
+                    SELECT TOP 1 StepID
+                    FROM [CRManagementDB].[dbo].[WorkflowStep]
+                    WHERE StepOrder = 1
+                      AND WorkflowID = @WorkflowID
+                      AND Active = 1
+                );
 
                 DECLARE @DivHeadSecurityStepID INT = (
-                    SELECT TOP 1 StepID FROM [CRManagementDB].[dbo].[WorkflowStep]
-                    WHERE StepOrder = 6 AND WorkflowID = @WorkflowID AND Active = 1);
+                    SELECT TOP 1 StepID
+                    FROM [CRManagementDB].[dbo].[WorkflowStep]
+                    WHERE StepOrder = 6
+                      AND WorkflowID = @WorkflowID
+                      AND Active = 1
+                );
 
                 DECLARE @SecurityApprovedStatusID INT = (
-                    SELECT TOP 1 StatusID FROM [CRManagementDB].[dbo].[CRStatus]
-                    WHERE StatusName = 'SecurityApproved' AND Active = 1);
+                    SELECT TOP 1 StatusID
+                    FROM [CRManagementDB].[dbo].[CRStatus]
+                    WHERE StatusName = 'SecurityApproved'
+                      AND Active = 1
+                );
 
-                IF @WorkflowID IS NULL OR @SecurityStepID IS NULL OR @DivHeadStepID IS NULL OR @DivHeadSecurityStepID IS NULL OR @SecurityApprovedStatusID IS NULL
+                IF @WorkflowID IS NULL
+                   OR @SecurityStepID IS NULL
+                   OR @DivHeadStepID IS NULL
+                   OR @DivHeadSecurityStepID IS NULL
+                   OR @SecurityApprovedStatusID IS NULL
                 BEGIN
-                    SELECT CAST(0 AS BIT) AS Success;
+                    SELECT CAST(0 AS BIT);
                     RETURN;
-                END
+                END;
 
+                -- Latest pending Security approval assigned to logged-in user.
                 DECLARE @LatestSecurityApprovalID INT = (
-                    SELECT TOP 1 ApprovalID FROM [CRManagementDB].[dbo].[Approval]
-                    WHERE CRID = @CRID AND StepID = @SecurityStepID AND Active = 1
-                    ORDER BY ApprovalID DESC);
+                    SELECT TOP 1 ApprovalID
+                    FROM [CRManagementDB].[dbo].[Approval]
+                    WHERE CRID = @CRID
+                      AND StepID = @SecurityStepID
+                      AND AssignedTo = @EmpID
+                      AND Active = 1
+                      AND IsApproved IS NULL
+                      AND (Decision IS NULL OR Decision = '' OR Decision = 'Pending')
+                    ORDER BY ApprovalID DESC
+                );
 
                 IF @LatestSecurityApprovalID IS NULL
                 BEGIN
-                    SELECT CAST(0 AS BIT) AS Success;
+                    SELECT CAST(0 AS BIT);
                     RETURN;
-                END
+                END;
 
-                DECLARE @DivHeadAssignedTo NVARCHAR(200) = (
-                    SELECT TOP 1 AssignedTo FROM [CRManagementDB].[dbo].[Approval]
-                    WHERE CRID = @CRID AND StepID = @DivHeadStepID AND Active = 1
-                    ORDER BY AssignedDate ASC);
+                -- StepOrder 1: Division Head.
+                DECLARE @AssignToUser NVARCHAR(200) = (
+                    SELECT TOP 1 A.AssignedTo
+                    FROM [CRManagementDB].[dbo].[Approval] A
+                    WHERE A.CRID = @CRID
+                      AND A.StepID = @DivHeadStepID
+                      AND A.Active = 1
+                    ORDER BY A.AssignedDate ASC, A.ApprovalID ASC
+                );
 
-                IF @DivHeadAssignedTo IS NULL
+                -- StepOrder 3: Requested By user.
+                DECLARE @RequestedByUser NVARCHAR(200) = (
+                    SELECT TOP 1 A.AssignedTo
+                    FROM [CRManagementDB].[dbo].[Approval] A
+                    INNER JOIN [CRManagementDB].[dbo].[WorkflowStep] WS
+                        ON WS.StepID = A.StepID
+                    WHERE A.CRID = @CRID
+                      AND WS.StepOrder = 3
+                      AND WS.WorkflowID = @WorkflowID
+                      AND WS.Active = 1
+                      AND A.Active = 1
+                    ORDER BY A.AssignedDate ASC, A.ApprovalID ASC
+                );
+
+                IF @AssignToUser IS NULL OR @RequestedByUser IS NULL
                 BEGIN
-                    SELECT CAST(0 AS BIT) AS Success;
+                    SELECT CAST(0 AS BIT);
                     RETURN;
-                END
+                END;
 
-                BEGIN TRANSACTION;
+                BEGIN TRY
 
-                UPDATE [CRManagementDB].[dbo].[ChangeRequest]
-                SET RiskAssessment = @RiskAssessment,
-                    SecurityRequirements = @SecurityRequirements,
-                    SecurityRisksIdentified = @SecurityRisksIdentified,
-                    RiskTreatmentControls = @RiskTreatmentControls,
-                    DependenciesImpact = @DependenciesImpact,
-                    ImpactID = @ImpactID,
-                    StatusID = @SecurityApprovedStatusID
-                WHERE CRID = @CRID AND Active = 1;
+                    BEGIN TRANSACTION;
 
-                UPDATE [CRManagementDB].[dbo].[Approval]
-                SET IsApproved   = 1,
-                    ApprovalDate = @Now
-                WHERE ApprovalID = @LatestSecurityApprovalID;
+                    -- Update Security Assessment details.
+                    UPDATE [CRManagementDB].[dbo].[ChangeRequest]
+                    SET RiskAssessment = @RiskAssessment,
+                        SecurityRequirements = @SecurityRequirements,
+                        SecurityRisksIdentified = @SecurityRisksIdentified,
+                        RiskTreatmentControls = @RiskTreatmentControls,
+                        DependenciesImpact = @DependenciesImpact,
+                        ImpactID = @ImpactID,
+                        StatusID = @SecurityApprovedStatusID
+                    WHERE CRID = @CRID
+                      AND Active = 1;
 
-                INSERT INTO [CRManagementDB].[dbo].[Approval]
-                    (CRID, StepID, AssignedBy, AssignedTo, AssignedDate, Active)
-                VALUES
-                    (@CRID, @DivHeadSecurityStepID, @EmpID, @DivHeadAssignedTo, @Now, 1);
+                    IF @@ROWCOUNT = 0
+                        THROW 50001, 'Change Request could not be updated.', 1;
 
-                COMMIT TRANSACTION;
+                    -- Close the current Security approval.
+                    UPDATE [CRManagementDB].[dbo].[Approval]
+                    SET IsApproved = 1,
+                        Decision = 'Approved',
+                        ApprovalDate = @Now
+                    WHERE ApprovalID = @LatestSecurityApprovalID
+                      AND Active = 1;
 
-                SELECT CAST(1 AS BIT) AS Success;";
+                    -- Create Division Head Security approval.
+                    -- AssignedTo = StepOrder 1 user.
+                    INSERT INTO [CRManagementDB].[dbo].[Approval]
+                        (CRID, StepID, AssignedBy, AssignedTo,
+                         AssignedDate, Active)
+                    VALUES
+                        (@CRID, @DivHeadSecurityStepID, @EmpID,
+                         @AssignToUser, @Now, 1);
+
+                    COMMIT TRANSACTION;
+
+                    SELECT CAST(1 AS BIT);
+
+                END TRY
+                BEGIN CATCH
+
+                    IF @@TRANCOUNT > 0
+                        ROLLBACK TRANSACTION;
+
+                    THROW;
+
+                END CATCH;
+            ";
 
             var parameters = new DynamicParameters();
+
             parameters.Add("@CRID", crId);
             parameters.Add("@EmpID", empId);
             parameters.Add("@RiskAssessment", riskAssessment);
@@ -2679,10 +2872,125 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             parameters.Add("@Now", DateTime.Now);
 
             var success = _connectionService.ExecuteScalar(sql, parameters);
-            bool securitySubmitResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
 
-            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empId, "CreateAssessmentSecurity");
-            return securitySubmitResult;
+            bool securitySubmitResult =
+                success != null &&
+                success != DBNull.Value &&
+                Convert.ToBoolean(success);
+
+            if (!securitySubmitResult)
+                return false;
+
+
+            WriteRelatedTableAuditChanges(
+                relatedAuditBefore,
+                crId,
+                empId,
+                "CreateAssessmentSecurity");
+
+
+            var cr = GetChangeRequest(crId);
+
+            if (cr == null)
+            {
+                throw new InvalidOperationException(
+                    $"Change Request not found: {crId}");
+            }
+
+
+            const string getAssignedUsersSql = @"
+                SELECT
+                    WS.StepOrder,
+                    A.AssignedTo
+                FROM [CRManagementDB].[dbo].[Approval] A
+                INNER JOIN [CRManagementDB].[dbo].[WorkflowStep] WS
+                    ON WS.StepID = A.StepID
+                INNER JOIN [CRManagementDB].[dbo].[Workflow] W
+                    ON W.WorkflowID = WS.WorkflowID
+                WHERE A.CRID = @CRID
+                  AND WS.StepOrder IN (1, 3)
+                  AND WS.Active = 1
+                  AND W.WorkflowName = 'Development CR Workflow'
+                  AND W.Active = 1
+                  AND A.Active = 1
+                ORDER BY WS.StepOrder, A.AssignedDate ASC, A.ApprovalID ASC;";
+
+            var assignedParams = new DynamicParameters();
+            assignedParams.Add("@CRID", crId);
+
+            var assignedTable = _connectionService.ReturnWithPara(
+                getAssignedUsersSql,
+                assignedParams);
+
+            string assignToUserId = null;
+            string requestedByUserId = null;
+
+            if (assignedTable != null)
+            {
+                foreach (DataRow row in assignedTable.Rows)
+                {
+                    int stepOrder = Convert.ToInt32(row["StepOrder"]);
+
+                    string assignedTo = row["AssignedTo"]?.ToString();
+
+                    if (stepOrder == 1 &&
+                        string.IsNullOrWhiteSpace(assignToUserId))
+                    {
+                        assignToUserId = assignedTo;
+                    }
+
+                    if (stepOrder == 3 &&
+                        string.IsNullOrWhiteSpace(requestedByUserId))
+                    {
+                        requestedByUserId = assignedTo;
+                    }
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(assignToUserId))
+            {
+                throw new InvalidOperationException(
+                    $"StepOrder 1 AssignedTo user not found for CR: {crId}");
+            }
+
+            if (string.IsNullOrWhiteSpace(requestedByUserId))
+            {
+                throw new InvalidOperationException(
+                    $"StepOrder 3 AssignedTo user not found for CR: {crId}");
+            }
+
+            var assignToUser = GetUser(assignToUserId);
+            var requestedByUser = GetUser(requestedByUserId);
+
+            if (assignToUser == null || requestedByUser == null)
+            {
+                throw new InvalidOperationException(
+                    $"Unable to retrieve assigned user details for CR: {crId}");
+            }
+
+            cr.ApproverUserName = assignToUser.FullName;
+            cr.RequestedBy = requestedByUser.FullName;
+
+
+            List<string> ccEmails = new List<string>
+            {
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
+            };
+
+            var request = new EmailRequest
+            {
+                To = assignToUser.Email,
+                Subject = "CR Management System | Security Review Assigned",
+                TemplateName = "DivisionHeadSecurityApproval",
+                ccEmailsModel = ccEmails,
+                Model = crId,
+                CrModel = cr
+            };
+
+            await _emailService.SendAsync(request);
+
+            return true;
         }
 
         public Task<IEnumerable<ChangeRequest>> GetChangeImpactsAsync()
@@ -3245,12 +3553,109 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "AcceptDevAssessment");
 
-            if (statusRows > 0 && securityApprovalId > 0 && int.TryParse(securityOfficerId, out var securityOfficerUserId))
+            var cr = GetChangeRequest(crId);
+
+            if (cr == null)
             {
-                // Best-effort notification; NotifySecurityAssignedAsync swallows its own
-                // exceptions so a mail failure can never fail the accept-assessment action.
-                await _approvalNotifier.NotifySecurityAssignedAsync(crId, securityApprovalId, securityOfficerUserId);
+                Console.WriteLine(
+                    $"[AcceptDevAssessment] Change Request not found: {crId}");
+
+                return false;
             }
+
+            // Get StepOrder 4 and StepOrder 5 assigned users
+            const string getAssignedUsersSql = @"
+                SELECT
+                    WS.StepOrder,
+                    A.AssignedTo
+                FROM Approval A
+                INNER JOIN WorkflowStep WS
+                    ON WS.StepID = A.StepID
+                INNER JOIN Workflow W
+                    ON W.WorkflowID = WS.WorkflowID
+                WHERE A.CRID = @CRID
+                  AND WS.StepOrder IN (4, 5)
+                  AND WS.Active = 1
+                  AND W.WorkflowName = 'Development CR Workflow'
+                  AND W.Active = 1
+                  AND A.Active = 1
+                ORDER BY WS.StepOrder;";
+
+            var assignedParams = new DynamicParameters();
+            assignedParams.Add("@CRID", crId);
+
+            var assignedTable = _connectionService.ReturnWithPara(
+                getAssignedUsersSql,
+                assignedParams);
+
+            string step4AssignedTo = null;
+            string step5AssignedTo = null;
+
+            if (assignedTable != null)
+            {
+                foreach (DataRow row in assignedTable.Rows)
+                {
+                    int stepOrder = Convert.ToInt32(row["StepOrder"]);
+                    string assignedTo = row["AssignedTo"]?.ToString();
+
+                    if (stepOrder == 4)
+                        step4AssignedTo = assignedTo;
+
+                    if (stepOrder == 5)
+                        step5AssignedTo = assignedTo;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(step4AssignedTo))
+            {
+                Console.WriteLine(
+                    $"[AcceptDevAssessment] StepOrder 4 AssignedTo not found for CR: {crId}");
+
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(step5AssignedTo))
+            {
+                Console.WriteLine(
+                    $"[AcceptDevAssessment] StepOrder 5 AssignedTo not found for CR: {crId}");
+
+                return false;
+            }
+
+            // Get user details
+            var requestedUser = GetUser(step4AssignedTo);
+            var assignToUser = GetUser(step5AssignedTo);
+
+            if (requestedUser == null || assignToUser == null)
+            {
+                Console.WriteLine(
+                    $"[AcceptDevAssessment] Unable to retrieve assigned user details for CR: {crId}");
+
+                return false;
+            }
+
+            // Bind names to ChangeRequest model
+            cr.RequestedBy = requestedUser.FullName;
+            cr.ApproverUserName = assignToUser.FullName;
+
+            // CC recipients
+            List<string> ccEmails = new List<string>
+            {
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
+            };
+
+            var request = new EmailRequest
+            {
+                To = assignToUser.Email,
+                Subject = "CR Management System | Security Review Assigned",
+                TemplateName = "ISOfficerApprovalRequest",
+                ccEmailsModel = ccEmails,
+                Model = crId,
+                CrModel = cr
+            };
+
+            await _emailService.SendAsync(request);
 
             return statusRows > 0;
         }
@@ -3351,81 +3756,124 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "ReturnDevAssessment");
             return returnDevAssessmentResult;
         }
+
         public async Task<bool> ApproveToDevelopmentAsync(int crId, string empNo)
         {
             var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
+
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
 
+            empNo = (empNo ?? string.Empty).Trim();
+
             const string sql = @"
                 DECLARE @WorkflowID INT = (
-                    SELECT TOP 1 WorkflowID FROM [CRManagementDB].[dbo].[Workflow]
-                    WHERE WorkflowName = 'Development CR Workflow' AND Active = 1);
+                    SELECT TOP 1 WorkflowID
+                    FROM [CRManagementDB].[dbo].[Workflow]
+                    WHERE WorkflowName = 'Development CR Workflow'
+                      AND Active = 1);
 
                 DECLARE @DeptHeadStepID INT = (
-                    SELECT TOP 1 StepID FROM [CRManagementDB].[dbo].[WorkflowStep]
-                    WHERE StepOrder = 6 AND WorkflowID = @WorkflowID AND Active = 1);
+                    SELECT TOP 1 StepID
+                    FROM [CRManagementDB].[dbo].[WorkflowStep]
+                    WHERE StepOrder = 6
+                      AND WorkflowID = @WorkflowID
+                      AND Active = 1);
 
                 DECLARE @DevDocStepID INT = (
-                    SELECT TOP 1 StepID FROM [CRManagementDB].[dbo].[WorkflowStep]
-                    WHERE StepOrder = 2 AND WorkflowID = @WorkflowID AND Active = 1);
+                    SELECT TOP 1 StepID
+                    FROM [CRManagementDB].[dbo].[WorkflowStep]
+                    WHERE StepOrder = 2
+                      AND WorkflowID = @WorkflowID
+                      AND Active = 1);
 
                 DECLARE @DevImplStepID INT = (
-                    SELECT TOP 1 StepID FROM [CRManagementDB].[dbo].[WorkflowStep]
-                    WHERE StepOrder = 7 AND WorkflowID = @WorkflowID AND Active = 1);
+                    SELECT TOP 1 StepID
+                    FROM [CRManagementDB].[dbo].[WorkflowStep]
+                    WHERE StepOrder = 7
+                      AND WorkflowID = @WorkflowID
+                      AND Active = 1);
 
                 DECLARE @DevelopmentApprovedStatusID INT = (
-                    SELECT TOP 1 StatusID FROM [CRManagementDB].[dbo].[CRStatus]
-                    WHERE StatusName = 'DevelopmentApproved' AND Active = 1);
+                    SELECT TOP 1 StatusID
+                    FROM [CRManagementDB].[dbo].[CRStatus]
+                    WHERE StatusName = 'DevelopmentApproved'
+                      AND Active = 1);
 
-                IF @WorkflowID IS NULL OR @DeptHeadStepID IS NULL OR @DevDocStepID IS NULL OR @DevImplStepID IS NULL OR @DevelopmentApprovedStatusID IS NULL
+                IF @WorkflowID IS NULL
+                   OR @DeptHeadStepID IS NULL
+                   OR @DevDocStepID IS NULL
+                   OR @DevImplStepID IS NULL
+                   OR @DevelopmentApprovedStatusID IS NULL
                 BEGIN
-                    SELECT CAST(0 AS BIT) AS Success;
+                    SELECT CAST(0 AS BIT);
                     RETURN;
-                END
+                END;
 
                 DECLARE @ApprovalID INT = (
-                    SELECT TOP 1 ApprovalID FROM [CRManagementDB].[dbo].[Approval]
-                    WHERE CRID = @CRID AND StepID = @DeptHeadStepID AND Active = 1
+                    SELECT TOP 1 ApprovalID
+                    FROM [CRManagementDB].[dbo].[Approval]
+                    WHERE CRID = @CRID
+                      AND StepID = @DeptHeadStepID
+                      AND AssignedTo = @EmpNo
+                      AND Active = 1
+                      AND IsApproved IS NULL
                     ORDER BY ApprovalID DESC);
 
                 IF @ApprovalID IS NULL
                 BEGIN
-                    SELECT CAST(0 AS BIT) AS Success;
+                    SELECT CAST(0 AS BIT);
                     RETURN;
-                END
+                END;
 
                 DECLARE @DeveloperUser NVARCHAR(100) = (
-                    SELECT TOP 1 AssignedTo FROM [CRManagementDB].[dbo].[Approval]
-                    WHERE CRID = @CRID AND StepID = @DevDocStepID AND Active = 1
+                    SELECT TOP 1 AssignedTo
+                    FROM [CRManagementDB].[dbo].[Approval]
+                    WHERE CRID = @CRID
+                      AND StepID = @DevDocStepID
+                      AND Active = 1
                     ORDER BY ApprovalID ASC);
 
                 IF @DeveloperUser IS NULL
                 BEGIN
-                    SELECT CAST(0 AS BIT) AS Success;
+                    SELECT CAST(0 AS BIT);
                     RETURN;
-                END
+                END;
 
-                BEGIN TRANSACTION;
+                BEGIN TRY
 
-                UPDATE [CRManagementDB].[dbo].[Approval]
-                SET IsApproved = 1,
-                    ApprovalDate = @Now,
-                    Decision = 'Approved to Development'
-                WHERE ApprovalID = @ApprovalID;
+                    BEGIN TRANSACTION;
 
-                INSERT INTO [CRManagementDB].[dbo].[Approval]
-                    (CRID, StepID, AssignedBy, AssignedTo, AssignedDate, Active)
-                VALUES
-                    (@CRID, @DevImplStepID, @EmpNo, @DeveloperUser, @Now, 1);
+                    UPDATE [CRManagementDB].[dbo].[Approval]
+                    SET IsApproved = 1,
+                        ApprovalDate = @Now,
+                        Decision = 'Approved to Development'
+                    WHERE ApprovalID = @ApprovalID;
 
-                UPDATE [CRManagementDB].[dbo].[ChangeRequest]
-                SET StatusID = @DevelopmentApprovedStatusID
-                WHERE CRID = @CRID AND Active = 1;
+                    INSERT INTO [CRManagementDB].[dbo].[Approval]
+                        (CRID, StepID, AssignedBy, AssignedTo, AssignedDate, Active)
+                    VALUES
+                        (@CRID, @DevImplStepID, @EmpNo, @DeveloperUser, @Now, 1);
 
-                COMMIT TRANSACTION;
+                    UPDATE [CRManagementDB].[dbo].[ChangeRequest]
+                    SET StatusID = @DevelopmentApprovedStatusID
+                    WHERE CRID = @CRID
+                      AND Active = 1;
 
-                SELECT CAST(1 AS BIT) AS Success;";
+                    COMMIT TRANSACTION;
+
+                    SELECT CAST(1 AS BIT);
+
+                END TRY
+                BEGIN CATCH
+
+                    IF @@TRANCOUNT > 0
+                        ROLLBACK TRANSACTION;
+
+                    THROW;
+
+                END CATCH;
+            ";
 
             var parameters = new DynamicParameters();
             parameters.Add("@CRID", crId);
@@ -3433,10 +3881,107 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             parameters.Add("@Now", DateTime.Now);
 
             var success = _connectionService.ExecuteScalar(sql, parameters);
-            bool approveToDevelopmentResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
 
-            WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "ApproveToDevelopment");
-            return approveToDevelopmentResult;
+            bool approveToDevelopmentResult =
+                success != null &&
+                success != DBNull.Value &&
+                Convert.ToBoolean(success);
+
+            if (!approveToDevelopmentResult)
+                return false;
+
+
+            WriteRelatedTableAuditChanges(
+                relatedAuditBefore,
+                crId,
+                empNo,
+                "ApproveToDevelopment");
+
+
+            var cr = GetChangeRequest(crId);
+
+            if (cr == null)
+            {
+                throw new InvalidOperationException(
+                    $"Change Request not found: {crId}");
+            }
+
+
+            const string getAssignedUsersSql = @"
+                SELECT TOP 1
+                    A.AssignedBy,
+                    A.AssignedTo
+                FROM [CRManagementDB].[dbo].[Approval] A
+                INNER JOIN [CRManagementDB].[dbo].[WorkflowStep] WS
+                    ON WS.StepID = A.StepID
+                INNER JOIN [CRManagementDB].[dbo].[Workflow] W
+                    ON W.WorkflowID = WS.WorkflowID
+                WHERE A.CRID = @CRID
+                  AND WS.StepOrder = 6
+                  AND WS.Active = 1
+                  AND W.WorkflowName = 'Development CR Workflow'
+                  AND W.Active = 1
+                  AND A.Active = 1
+                ORDER BY A.ApprovalID DESC;";
+
+            var assignedParams = new DynamicParameters();
+            assignedParams.Add("@CRID", crId);
+
+            var assignedTable = _connectionService.ReturnWithPara(
+                getAssignedUsersSql,
+                assignedParams);
+
+            if (assignedTable == null || assignedTable.Rows.Count == 0)
+            {
+                throw new InvalidOperationException(
+                    $"StepOrder 6 approval users not found for CR: {crId}");
+            }
+
+            string requestedByUserId =
+                assignedTable.Rows[0]["AssignedBy"]?.ToString();
+
+            string assignToUserId =
+                assignedTable.Rows[0]["AssignedTo"]?.ToString();
+
+            if (string.IsNullOrWhiteSpace(requestedByUserId) ||
+                string.IsNullOrWhiteSpace(assignToUserId))
+            {
+                throw new InvalidOperationException(
+                    $"StepOrder 6 AssignedBy or AssignedTo is missing for CR: {crId}");
+            }
+
+
+            var requestedByUser = GetUser(requestedByUserId);
+            var assignToUser = GetUser(assignToUserId);
+
+            if (requestedByUser == null || assignToUser == null)
+            {
+                throw new InvalidOperationException(
+                    $"Unable to retrieve user details for CR: {crId}");
+            }
+
+            cr.RequestedBy = requestedByUser.FullName;
+            cr.ApproverUserName = assignToUser.FullName;
+
+            List<string> ccEmails = new List<string>
+            {
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
+            };
+
+            var request = new EmailRequest
+            {
+                To = assignToUser.Email,
+                Subject = "CR Management System | Approved for Development",
+                TemplateName = "DeveloperImplementationApproval",
+                ccEmailsModel = ccEmails,
+                Model = crId,
+                CrModel = cr
+            };
+
+            await _emailService.SendAsync(request);
+
+            return true;
         }
 
         public async Task<bool> ProceedToDevelopmentAsync(int crId, string uatLink, string empNo)
