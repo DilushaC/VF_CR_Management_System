@@ -4358,7 +4358,127 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             bool returnDevAssessmentResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
 
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empNo, "ReturnDevAssessment");
-            return returnDevAssessmentResult;
+
+            if (!returnDevAssessmentResult)
+                return false;
+
+
+            var cr = GetChangeRequest(crId);
+
+            if (cr == null)
+            {
+                throw new InvalidOperationException(
+                    $"Change Request not found: {crId}");
+            }
+
+
+            const string getStep1UserSql = @"
+                DECLARE @WorkflowID INT = (
+                    SELECT TOP 1 WorkflowID
+                    FROM [CRManagementDB].[dbo].[Workflow]
+                    WHERE WorkflowName = 'Development CR Workflow'
+                      AND Active = 1);
+
+                SELECT TOP 1 A.AssignedTo
+                FROM [CRManagementDB].[dbo].[Approval] A
+                INNER JOIN [CRManagementDB].[dbo].[WorkflowStep] WS
+                    ON WS.StepID = A.StepID
+                WHERE A.CRID = @CRID
+                  AND WS.StepOrder = 1
+                  AND WS.WorkflowID = @WorkflowID
+                  AND WS.Active = 1
+                  AND A.Active = 1
+                ORDER BY A.ApprovalID ASC;";
+
+            const string getStep2UserSql = @"
+                DECLARE @WorkflowID INT = (
+                    SELECT TOP 1 WorkflowID
+                    FROM [CRManagementDB].[dbo].[Workflow]
+                    WHERE WorkflowName = 'Development CR Workflow'
+                      AND Active = 1);
+
+                SELECT TOP 1 A.AssignedTo
+                FROM [CRManagementDB].[dbo].[Approval] A
+                INNER JOIN [CRManagementDB].[dbo].[WorkflowStep] WS
+                    ON WS.StepID = A.StepID
+                WHERE A.CRID = @CRID
+                  AND WS.StepOrder = 2
+                  AND WS.WorkflowID = @WorkflowID
+                  AND WS.Active = 1
+                  AND A.Active = 1
+                ORDER BY A.ApprovalID DESC;";
+
+            var step1Params = new DynamicParameters();
+            step1Params.Add("@CRID", crId);
+
+            var step1Table = _connectionService.ReturnWithPara(
+                getStep1UserSql,
+                step1Params);
+
+            if (step1Table == null || step1Table.Rows.Count == 0)
+            {
+                throw new InvalidOperationException(
+                    $"StepOrder 1 approval user not found for CR: {crId}");
+            }
+
+            var step2Params = new DynamicParameters();
+            step2Params.Add("@CRID", crId);
+
+            var step2Table = _connectionService.ReturnWithPara(
+                getStep2UserSql,
+                step2Params);
+
+            if (step2Table == null || step2Table.Rows.Count == 0)
+            {
+                throw new InvalidOperationException(
+                    $"StepOrder 2 approval user not found for CR: {crId}");
+            }
+
+            string requestedByUserId =
+                step1Table.Rows[0]["AssignedTo"]?.ToString();
+
+            string assignToUserId =
+                step2Table.Rows[0]["AssignedTo"]?.ToString();
+
+            if (string.IsNullOrWhiteSpace(requestedByUserId) ||
+                string.IsNullOrWhiteSpace(assignToUserId))
+            {
+                throw new InvalidOperationException(
+                    $"StepOrder 1 or StepOrder 2 AssignedTo is missing for CR: {crId}");
+            }
+
+
+            var requestedByUser = GetUser(requestedByUserId);
+            var assignToUser = GetUser(assignToUserId);
+
+            if (requestedByUser == null || assignToUser == null)
+            {
+                throw new InvalidOperationException(
+                    $"Unable to retrieve user details for CR: {crId}");
+            }
+
+            cr.RequestedBy = requestedByUser.FullName;
+            cr.ApproverUserName = assignToUser.FullName;
+
+            List<string> ccEmails = new List<string>
+            {
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
+            };
+
+            var request = new EmailRequest
+            {
+                To = assignToUser.Email,
+                Subject = "CR Management System | Development Documentation Returned - Notification",
+                TemplateName = "DevDocsReturnToDeveloper",
+                ccEmailsModel = ccEmails,
+                Model = crId,
+                CrModel = cr
+            };
+
+            await _emailService.SendAsync(request);
+
+            return true;
         }
 
         public async Task<bool> ApproveToDevelopmentAsync(int crId, string empNo)
@@ -4569,8 +4689,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com",
-                "nipunish@vallibelfinance.com"
+                "dilushac@abc.com",
+                "nipunish@abc.com"
             };
 
             var request = new EmailRequest
@@ -4587,6 +4707,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             return true;
         }
+
+
 
 
 
