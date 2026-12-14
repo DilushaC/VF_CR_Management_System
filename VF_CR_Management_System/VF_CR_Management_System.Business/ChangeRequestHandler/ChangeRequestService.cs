@@ -228,9 +228,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 }
 
                 List<string> ccEmails = new List<string>
-                    {
-                    "dilushac@vallibelfinance.com",
-                    "nipunish@vallibelfinance.com" 
+                {
+                    "dilushac@vallibelfinance.com"
                 };
                 var request = new EmailRequest
                 {
@@ -243,7 +242,14 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 };
 
                 await _emailService.SendAsync(request);
-                //await NotifyStepAssignedAsync(newCrId, approvalId, 2, "DivisionHeadApproval", "Test Subject", "Test Log");
+
+                InsertEmailNotification(
+                    newCrId,
+                    approverId.ToString(),
+                    targetStepId,
+                    AssignToUser.Email,
+                    "Create CR");
+
                 return approvalRowsAffected > 0 ? newCrId : 0;
 
             }
@@ -698,6 +704,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             if (crRowsAffected <= 0)
                 return false;
 
+            int assignStepId = 0;
+
             if (hasApprover)
             {
                 const string getStepIdSql = @"
@@ -713,7 +721,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     throw new InvalidOperationException("Workflow step for 'Division Head' approval was not found or is inactive.");
                 }
 
-                int assignStepId = Convert.ToInt32(stepIdObj);
+                assignStepId = Convert.ToInt32(stepIdObj);
 
                 // 2. Attempt to update existing active record
                 const string updateApprovalSql = @"
@@ -789,8 +797,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
                 List<string> ccEmails = new List<string>
                 {
-                    "dilushac@vallibelfinance.com",
-                    "nipunish@vallibelfinance.com"
+                    "dilushac@vallibelfinance.com"
                 };
 
                 var request = new EmailRequest
@@ -804,10 +811,70 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 };
 
                 await _emailService.SendAsync(request);
+                InsertEmailNotification(
+                    crId,
+                    approverId.ToString(),
+                    assignStepId,
+                    assignToUser.Email,
+                    "Update CR");
             }
 
             return true;
         }
+
+        private void InsertEmailNotification(
+            int crId,
+            string empNo,
+            int stepId,
+            string emailTo,
+            string notificationType)
+        {
+            if (crId <= 0)
+                throw new ArgumentOutOfRangeException(nameof(crId));
+
+            if (!int.TryParse(CleanEmployeeIdForNotification(empNo), out var numericEmpNo))
+                throw new ArgumentException(
+                    $"Employee number '{empNo}' is not a valid integer for EmailNotification.",
+                    nameof(empNo));
+
+            if (stepId <= 0)
+                throw new ArgumentException("A valid WorkflowStep StepID is required.", nameof(stepId));
+
+            if (string.IsNullOrWhiteSpace(emailTo))
+                throw new ArgumentException("Email recipient is required.", nameof(emailTo));
+
+            const string sql = @"
+                INSERT INTO [CRManagementDB].[dbo].[EmailNotification]
+                    (CRID, EmpNo, EmailTo, SentDate, StepID, NotificationType, Active)
+                VALUES
+                    (@CRID, @EmpNo, @EmailTo, @SentDate, @StepID, @NotificationType, 1);";
+
+            var parameters = new DynamicParameters();
+            parameters.Add("@CRID", crId);
+            parameters.Add("@EmpNo", numericEmpNo);
+            parameters.Add("@EmailTo", emailTo.Trim());
+            parameters.Add("@SentDate", DateTime.Now);
+            parameters.Add("@StepID", stepId);
+            parameters.Add("@NotificationType", notificationType);
+
+            _connectionService.ExecuteWithPara(sql, parameters);
+        }
+
+        private static string CleanEmployeeIdForNotification(string value)
+        {
+            value = (value ?? string.Empty).Trim();
+
+            int slashIndex = value.LastIndexOf('\\');
+            if (slashIndex >= 0)
+                value = value.Substring(slashIndex + 1);
+
+            int separatorIndex = value.IndexOf(" - ", StringComparison.Ordinal);
+            if (separatorIndex >= 0)
+                value = value.Substring(0, separatorIndex);
+
+            return value.Trim();
+        }
+
         private static bool IsDuplicateCrNumberError(Exception ex)
         {
             for (var current = ex; current != null; current = current.InnerException)
@@ -1003,7 +1070,6 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 List<string> ccEmails = new List<string>
                 {
                     "dilushac@vallibelfinance.com",
-                    "nipunish@vallibelfinance.com"
                 };
 
                 var request = new EmailRequest
@@ -1017,6 +1083,9 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 };
 
                 await _emailService.SendAsync(request);
+                InsertEmailNotification(
+                    crId, approverId.ToString(), assessmentStepId,
+                    assignedToUser.Email, "DeveloperDocumentation");
             }
 
             return approveSuccess;
@@ -2129,8 +2198,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com",
-                "nipunish@vallibelfinance.com"
+                "dilushac@vallibelfinance.com"
             };
 
             var emailRequest = new EmailRequest
@@ -2144,6 +2212,9 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             };
 
             await _emailService.SendAsync(emailRequest);
+            InsertEmailNotification(
+                crId, assignToUserEmpId, GetStepIdByOrder(1),
+                assignToUser.Email, "DivisionHeadRejection");
 
             return true;
         }
@@ -2403,8 +2474,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
                 List<string> ccEmails = new List<string>
                 {
-                    "dilushac@vallibelfinance.com",
-                    "nipunish@vallibelfinance.com"
+                    "dilushac@vallibelfinance.com"
                 };
 
                 var request = new EmailRequest
@@ -2418,6 +2488,10 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 };
 
                 await _emailService.SendAsync(request);
+                InsertEmailNotification(
+                    crId, Convert.ToString(step1AssignedToObj),
+                    GetStepIdByOrder(1), assignedToUser.Email,
+                    "DivisionHeadDevDocsApproval");
             }
 
             return assessmentRowsAffected > 0;
@@ -3123,8 +3197,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com",
-                "nipunish@vallibelfinance.com"
+                "dilushac@vallibelfinance.com"
             };
 
             var request = new EmailRequest
@@ -3138,6 +3211,9 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             };
 
             await _emailService.SendAsync(request);
+            InsertEmailNotification(
+                crId, assignToUserId, GetStepIdByOrder(1),
+                assignToUser.Email, "DivisionHeadSecurityApproval");
 
             return true;
         }
@@ -3713,8 +3789,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com",
-                "nipunish@vallibelfinance.com"
+                "dilushac@vallibelfinance.com"
             };
 
             // Send the appropriate notification.
@@ -3729,6 +3804,9 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             };
 
             await _emailService.SendAsync(request);
+            InsertEmailNotification(
+                crId, assignToUserId, GetStepIdByOrder(isPass ? 8 : 7),
+                assignToUser.Email, templateName);
 
             return true;
         }
@@ -3956,8 +4034,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com",
-                "nipunish@vallibelfinance.com"
+                "dilushac@vallibelfinance.com"
             };
 
             var request = new EmailRequest
@@ -3971,6 +4048,9 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             };
 
             await _emailService.SendAsync(request);
+            InsertEmailNotification(
+                crId, assignToUserId, GetStepIdByOrder(9),
+                assignToUser.Email, "FinalApproval");
 
             return true;
         }
@@ -4245,8 +4325,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             // CC recipients
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com",
-                "nipunish@vallibelfinance.com"
+                "dilushac@vallibelfinance.com"
             };
 
             var request = new EmailRequest
@@ -4260,6 +4339,9 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             };
 
             await _emailService.SendAsync(request);
+            InsertEmailNotification(
+                crId, step5AssignedTo, GetStepIdByOrder(5),
+                assignToUser.Email, "ISOfficerApprovalRequest");
 
             return statusRows > 0;
         }
@@ -4462,8 +4544,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com",
-                "nipunish@vallibelfinance.com"
+                "dilushac@vallibelfinance.com"
             };
 
             var request = new EmailRequest
@@ -4477,6 +4558,9 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             };
 
             await _emailService.SendAsync(request);
+            InsertEmailNotification(
+                crId, assignToUserId, GetStepIdByOrder(2),
+                assignToUser.Email, "DevDocsReturnToDeveloper");
 
             return true;
         }
@@ -4704,6 +4788,9 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             };
 
             await _emailService.SendAsync(request);
+            InsertEmailNotification(
+                crId, assignToUserId, GetStepIdByOrder(7),
+                assignToUser.Email, "DeveloperImplementationApproval");
 
             return true;
         }
@@ -5023,8 +5110,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com",
-                "nipunish@vallibelfinance.com"
+                "dilushac@vallibelfinance.com"
             };
 
             // Send notification to StepOrder 3 AssignedTo user.
@@ -5039,6 +5125,9 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             };
 
             await _emailService.SendAsync(request);
+            InsertEmailNotification(
+                crId, approverUserId, GetStepIdByOrder(3),
+                approverUser.Email, "TesterAssignment");
 
             return true;
         }
@@ -5444,8 +5533,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com",
-                "nipunish@vallibelfinance.com"
+                "dilushac@vallibelfinance.com"
             };
 
             var emailRequest = new EmailRequest
@@ -5459,6 +5547,9 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             };
 
             await _emailService.SendAsync(emailRequest);
+            InsertEmailNotification(
+                crId, empNo, GetStepIdByOrder(9),
+                assignToUser.Email, "FinalApproval");
 
             return true;
         }
@@ -5693,7 +5784,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             // Get all AssignedTo users across all workflow steps.
             const string assignedUsersSql = @"
-                SELECT DISTINCT A.AssignedTo
+                SELECT DISTINCT A.AssignedTo, A.StepID
                 FROM [CRManagementDB].[dbo].[Approval] A
                 INNER JOIN [CRManagementDB].[dbo].[WorkflowStep] WS
                     ON A.StepID = WS.StepID
@@ -5718,6 +5809,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             );
 
             var recipientNames = new List<string>();
+            var notificationRecipients = new List<(string EmpNo, string Email, int StepId)>();
 
             if (assignedUsersTable != null &&
                 assignedUsersTable.Rows.Count > 0)
@@ -5747,7 +5839,18 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
                     if (!string.IsNullOrWhiteSpace(assignToUser.Email))
                     {
-                        recipientEmails.Add(assignToUser.Email.Trim());
+                        string recipientEmail = assignToUser.Email.Trim();
+                        recipientEmails.Add(recipientEmail);
+
+                        int recipientStepId = Convert.ToInt32(row["StepID"]);
+                        if (!notificationRecipients.Any(x =>
+                            string.Equals(x.EmpNo, assignedEmpId, StringComparison.OrdinalIgnoreCase) &&
+                            string.Equals(x.Email, recipientEmail, StringComparison.OrdinalIgnoreCase) &&
+                            x.StepId == recipientStepId))
+                        {
+                            notificationRecipients.Add(
+                                (assignedEmpId, recipientEmail, recipientStepId));
+                        }
                     }
                 }
             }
@@ -5763,8 +5866,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com",
-                "nipunish@vallibelfinance.com"
+                "dilushac@vallibelfinance.com"
             };
 
             var emailRequest = new EmailRequest
@@ -5778,6 +5880,9 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             };
 
             await _emailService.SendAsync(emailRequest);
+            InsertEmailNotification(
+                crId, empNo, GetStepIdByOrder(10),
+                "Test", "ApprovalForLive");
 
             return true;
         }

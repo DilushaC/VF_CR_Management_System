@@ -144,6 +144,7 @@ namespace VF_CR_Management_System.EmailService
             {
                 { 1, "DivisionHeadApproval" },
                 { 2, "DeveloperDocumentation" },
+                { 3, "TesterAssignment" },
                 { 4, "DivisionHeadDevDocsApproval" },
                 { 5, "ISOfficerApprovalRequest" },
                 { 6, "DivisionHeadSecurityApproval" },
@@ -167,13 +168,16 @@ namespace VF_CR_Management_System.EmailService
         // ---------------------------------------------------------
         // 1. PENDING APPROVAL REMINDERS
         // ---------------------------------------------------------
-
         public async Task SendReminder1()
         {
             try
             {
                 Console.WriteLine("[Reminder] Starting reminder process.");
 
+                // All normal workflow steps are notified while their own
+                // approval is pending (IsApproved IS NULL).
+                // Step 3 (Testing) is notified only after the latest active
+                // Step 7 (Developer Implementation) approval is approved.
                 var query = @"
                     SELECT
                         a.ApprovalID,
@@ -187,15 +191,40 @@ namespace VF_CR_Management_System.EmailService
                     FROM CRManagementDB.dbo.Approval a
                     INNER JOIN CRManagementDB.dbo.WorkflowStep ws
                         ON ws.StepID = a.StepID
+                    OUTER APPLY
+                    (
+                        SELECT TOP 1
+                            devApproval.IsApproved
+                        FROM CRManagementDB.dbo.Approval devApproval
+                        INNER JOIN CRManagementDB.dbo.WorkflowStep devStep
+                            ON devStep.StepID = devApproval.StepID
+                        WHERE devApproval.CRID = a.CRID
+                          AND devStep.StepOrder = @DeveloperImplementationStepOrder
+                          AND devStep.WorkflowID = @WorkflowID
+                          AND devStep.Active = 1
+                          AND devApproval.Active = 1
+                        ORDER BY
+                            devApproval.AssignedDate DESC,
+                            devApproval.ApprovalID DESC
+                    ) latestDeveloperApproval
                     WHERE a.IsApproved IS NULL
                       AND a.Active = 1
                       AND ws.Active = 1
                       AND ws.WorkflowID = @WorkflowID
                       AND a.AssignedTo IS NOT NULL
-                      AND a.AssignedTo > 0";
+                      AND a.AssignedTo > 0
+                      AND
+                      (
+                          ws.StepOrder <> @TestingStepOrder
+                          OR latestDeveloperApproval.IsApproved = 1
+                      )";
 
                 var parameters = new DynamicParameters();
                 parameters.Add("@WorkflowID", WorkflowID);
+                parameters.Add("@TestingStepOrder", TestingStepOrder);
+                parameters.Add(
+                    "@DeveloperImplementationStepOrder",
+                    DeveloperImplementationStepOrder);
 
                 var table = _connectionService.ReturnWithPara(query, parameters);
 
@@ -219,7 +248,7 @@ namespace VF_CR_Management_System.EmailService
                     .ToList();
 
                 Console.WriteLine(
-                    $"[Reminder] Pending approvals found: {pendingApprovals.Count}");
+                    $"[Reminder] Eligible pending approvals found: {pendingApprovals.Count}");
 
                 if (!pendingApprovals.Any())
                     return;
@@ -333,28 +362,28 @@ namespace VF_CR_Management_System.EmailService
             switch (stepOrder)
             {
                 case DivisionHeadStepOrder:
-                    return "CR Management System | Pending Division Head Approval";
+                    return "CR Management System | Pending Division Head Approval - Reminder !";
 
                 case DeveloperDocumentationStepOrder:
-                    return "CR Management System | Developer Documentation Assigned";
+                    return "CR Management System | Developer Documentation Assigned - Reminder !";
 
                 case TestingStepOrder:
-                    return "CR Management System | Testing Assigned";
+                    return "CR Management System | Testing Assigned - Reminder !";
 
                 case DivisionHeadDocumentationStepOrder:
-                    return "CR Management System | Pending Division Head Documentation Approval";
+                    return "CR Management System | Pending Division Head Documentation Approval - Reminder !";
 
                 case SecurityStepOrder:
-                    return "CR Management System | IS Security Approval Required";
+                    return "CR Management System | IS Security Approval Required - Reminder !";
 
                 case DivisionHeadSecurityStepOrder:
-                    return "CR Management System | Pending Division Head Security Approval";
+                    return "CR Management System | Pending Division Head Security Approval - Reminder !";
 
                 case DeveloperImplementationStepOrder:
-                    return "CR Management System | Development Approved - Implementation Required";
+                    return "CR Management System | Development Approved - Implementation Required - Reminder !";
 
                 default:
-                    return "CR Management System | Pending Action Reminder";
+                    return "CR Management System | Pending Action Reminder - Reminder !";
             }
         }
 
@@ -880,42 +909,43 @@ namespace VF_CR_Management_System.EmailService
 
                 var query = @"
                     SELECT
-                        developerApproval.ApprovalID,
-                        developerApproval.CRID,
-                        developerApproval.StepID AS DeveloperImplementationStepID,
-                        developerApproval.ApprovalDate,
+                        testingApproval.ApprovalID,
+                        testingApproval.CRID,
+                        latestDeveloperApproval.StepID AS DeveloperImplementationStepID,
+                        latestDeveloperApproval.ApprovalDate,
                         testingApproval.StepID AS TestingStepID,
-                        testingApproval.TesterAssignedTo
-                    FROM CRManagementDB.dbo.Approval developerApproval
-                    INNER JOIN CRManagementDB.dbo.WorkflowStep developerStep
-                        ON developerStep.StepID = developerApproval.StepID
+                        testingApproval.AssignedTo AS TesterAssignedTo
+                    FROM CRManagementDB.dbo.Approval testingApproval
+                    INNER JOIN CRManagementDB.dbo.WorkflowStep testingStep
+                        ON testingStep.StepID = testingApproval.StepID
                     OUTER APPLY
                     (
                         SELECT TOP 1
-                            testerApproval.StepID,
-                            testerApproval.AssignedTo AS TesterAssignedTo,
-                            testerApproval.AssignedDate,
-                            testerApproval.ApprovalID
-                        FROM CRManagementDB.dbo.Approval testerApproval
-                        INNER JOIN CRManagementDB.dbo.WorkflowStep testerStep
-                            ON testerStep.StepID = testerApproval.StepID
-                        WHERE testerApproval.CRID = developerApproval.CRID
-                          AND testerStep.StepOrder = @TestingStepOrder
-                          AND testerStep.WorkflowID = @WorkflowID
-                          AND testerStep.Active = 1
-                          AND testerApproval.Active = 1
-                          AND testerApproval.AssignedTo IS NOT NULL
-                          AND testerApproval.AssignedTo > 0
+                            devApproval.StepID,
+                            devApproval.ApprovalDate,
+                            devApproval.IsApproved,
+                            devApproval.AssignedDate,
+                            devApproval.ApprovalID
+                        FROM CRManagementDB.dbo.Approval devApproval
+                        INNER JOIN CRManagementDB.dbo.WorkflowStep devStep
+                            ON devStep.StepID = devApproval.StepID
+                        WHERE devApproval.CRID = testingApproval.CRID
+                          AND devStep.StepOrder = @DeveloperImplementationStepOrder
+                          AND devStep.WorkflowID = @WorkflowID
+                          AND devStep.Active = 1
+                          AND devApproval.Active = 1
                         ORDER BY
-                            testerApproval.AssignedDate DESC,
-                            testerApproval.ApprovalID DESC
-                    ) testingApproval
-                    WHERE developerStep.StepOrder = @DeveloperImplementationStepOrder
-                      AND developerStep.WorkflowID = @WorkflowID
-                      AND developerStep.Active = 1
-                      AND developerApproval.IsApproved = 1
-                      AND developerApproval.Active = 1
-                      AND testingApproval.TesterAssignedTo IS NOT NULL";
+                            devApproval.AssignedDate DESC,
+                            devApproval.ApprovalID DESC
+                    ) latestDeveloperApproval
+                    WHERE testingStep.StepOrder = @TestingStepOrder
+                      AND testingStep.WorkflowID = @WorkflowID
+                      AND testingStep.Active = 1
+                      AND testingApproval.Active = 1
+                      AND testingApproval.IsApproved IS NULL
+                      AND testingApproval.AssignedTo IS NOT NULL
+                      AND testingApproval.AssignedTo > 0
+                      AND latestDeveloperApproval.IsApproved = 1";
 
                 var parameters = new DynamicParameters();
                 parameters.Add(
@@ -2095,28 +2125,7 @@ namespace VF_CR_Management_System.EmailService
         // ---------------------------------------------------------
         // 13b. APPROVAL CHAIN NAME BINDING (AssignedTo per step)
         // ---------------------------------------------------------
-        // Populates the step-specific name properties that already live
-        // on ChangeRequest, using the latest Approval.AssignedTo per
-        // StepOrder (same "most recent row wins" pattern used by the
-        // OUTER APPLY ... ORDER BY AssignedDate DESC, ApprovalID DESC
-        // queries elsewhere in this class).
-        //
-        // After this runs, templates can bind directly to:
-        //   @Model.ApproverUserName        -> Division Head approval (step 1)
-        //   @Model.AssessmentUserName      -> Developer documentation (step 2)
-        //   @Model.TestingUserName / TesterUserName -> Testing (step 3)
-        //   @Model.SecurityUserName / ISOfficerUserName -> IS Security (step 5)
-        //   @Model.ImplementerUserName     -> Developer implementation (step 7)
-        //   @Model.TestingApproverUserName -> Division Head testing approval (step 8)
-        //   @Model.FinalApproverUserName   -> Final Approval (step 9)
-        //
-        // NOTE: at each send-site, the line
-        //     cr.ApproverUserName = GetRecipientName(approval.AssignedTo, userLookup);
-        // runs AFTER PopulateChangeRequest and intentionally overrides
-        // ApproverUserName with "whoever must act right now" so the
-        // "Dear @Model.ApproverUserName," greeting is always correct for
-        // that specific email. Leave that override in place at each call
-        // site — do not remove it.
+
         private void PopulateApprovalChainNames(ChangeRequest cr)
         {
             if (cr == null || cr.CRID <= 0)
