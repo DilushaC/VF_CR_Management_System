@@ -25,48 +25,126 @@ namespace VF_CR_Management_System.Business.EmailHandler
             _config = config;
         }
 
+        //public async Task SendAsync(EmailRequest request)
+        //{
+        //    var toEmails = request.To.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(e => e.Trim());
+
+        //    object renderModel = request.CrModel ?? (object)request;
+
+        //    var body = await _renderer.RenderAsync(request.TemplateName, renderModel);
+        //    var emailMessage = new MimeMessage();
+        //    emailMessage.From.Add(new MailboxAddress(_config["Email:Smtp:Username"], _config["Email:Smtp:From"]));
+
+        //    foreach (var email in toEmails)
+        //    {
+        //        emailMessage.To.Add(new MailboxAddress(email, email));
+        //    }
+
+        //    var ccEmails = request.ccEmailsModel ?? Enumerable.Empty<string>();
+
+        //    foreach (var cc in ccEmails)
+        //    {
+        //        emailMessage.Cc.Add(new MailboxAddress(cc, cc));
+        //    }
+
+        //    emailMessage.Subject = request.Subject;
+        //    emailMessage.Body = new TextPart("html") { Text = body };
+
+        //    var smtpHost = _config["Email:Smtp:Host"];
+        //    var smtpPort = int.Parse(_config["Email:Smtp:Port"]);
+
+        //    using (var client = new MailKitSmtpClient())
+        //    {
+        //        client.CheckCertificateRevocation = false;
+
+        //        client.Connect(smtpHost, smtpPort, SecureSocketOptions.SslOnConnect);
+        //        client.Authenticate(_config["Email:Smtp:From"], _config["Email:Smtp:Password"]);
+        //        client.Send(emailMessage);
+        //        client.Disconnect(true);
+        //    }
+
+        //    // No catch here — let CREmailService's own try/catch around SendAsync
+        //    // see the real exception (missing template, bad SMTP creds, etc.)
+        //    // instead of silently losing it to Console.WriteLine.
+        //}
+
+
         public async Task SendAsync(EmailRequest request)
         {
-            var toEmails = request.To.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(e => e.Trim());
+            if (request == null)
+                throw new ArgumentNullException(nameof(request));
 
+            if (string.IsNullOrWhiteSpace(request.To))
+                throw new ArgumentException("Recipient email is required.");
+
+            // 1. Render email template asynchronously
             object renderModel = request.CrModel ?? (object)request;
 
-            var body = await _renderer.RenderAsync(request.TemplateName, renderModel);
-            var emailMessage = new MimeMessage();
-            emailMessage.From.Add(new MailboxAddress(_config["Email:Smtp:Username"], _config["Email:Smtp:From"]));
+            var body = await _renderer.RenderAsync(
+                request.TemplateName,
+                renderModel
+            );
 
-            foreach (var email in toEmails)
+            // 2. Build email message
+            var emailMessage = new MimeMessage();
+
+            emailMessage.From.Add(
+                new MailboxAddress(
+                    _config["Email:Smtp:Username"],
+                    _config["Email:Smtp:From"]
+                )
+            );
+
+            foreach (var email in request.To.Split(
+                ',',
+                StringSplitOptions.RemoveEmptyEntries))
             {
-                emailMessage.To.Add(new MailboxAddress(email, email));
+                var address = email.Trim();
+
+                if (!string.IsNullOrWhiteSpace(address))
+                    emailMessage.To.Add(MailboxAddress.Parse(address));
             }
 
-            var ccEmails = request.ccEmailsModel ?? Enumerable.Empty<string>();
+            var ccEmails = request.ccEmailsModel
+                ?? Enumerable.Empty<string>();
 
             foreach (var cc in ccEmails)
             {
-                emailMessage.Cc.Add(new MailboxAddress(cc, cc));
+                if (!string.IsNullOrWhiteSpace(cc))
+                    emailMessage.Cc.Add(MailboxAddress.Parse(cc.Trim()));
             }
 
             emailMessage.Subject = request.Subject;
-            emailMessage.Body = new TextPart("html") { Text = body };
+            emailMessage.Body = new TextPart("html")
+            {
+                Text = body
+            };
 
+            // 3. SMTP configuration
             var smtpHost = _config["Email:Smtp:Host"];
             var smtpPort = int.Parse(_config["Email:Smtp:Port"]);
 
-            using (var client = new MailKitSmtpClient())
-            {
-                client.CheckCertificateRevocation = false;
+            // 4. Send using asynchronous SMTP operations
+            using var client = new MailKitSmtpClient();
 
-                client.Connect(smtpHost, smtpPort, SecureSocketOptions.SslOnConnect);
-                client.Authenticate(_config["Email:Smtp:From"], _config["Email:Smtp:Password"]);
-                client.Send(emailMessage);
-                client.Disconnect(true);
-            }
+            client.CheckCertificateRevocation = false;
 
-            // No catch here — let CREmailService's own try/catch around SendAsync
-            // see the real exception (missing template, bad SMTP creds, etc.)
-            // instead of silently losing it to Console.WriteLine.
+            await client.ConnectAsync(
+                smtpHost,
+                smtpPort,
+                SecureSocketOptions.SslOnConnect
+            );
+
+            await client.AuthenticateAsync(
+                _config["Email:Smtp:From"],
+                _config["Email:Smtp:Password"]
+            );
+
+            await client.SendAsync(emailMessage);
+
+            await client.DisconnectAsync(true);
         }
+
 
     }
 }
