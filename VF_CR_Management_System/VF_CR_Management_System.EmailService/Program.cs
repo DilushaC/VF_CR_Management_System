@@ -119,17 +119,11 @@ namespace VF_CR_Management_System.EmailService
                     emailService.SendReminder1);
 
                 // 2. QA Testing Passed notification.
-                // Condition: StepOrder = 3 AND IsApproved = 1.
-                // Recipient: Approval.AssignedBy.
-                // Template: TestingPassed.cshtml.
                 await RunJobAsync(
                     "QA Testing Passed Notification",
                     emailService.SendTestingPassedNotification);
 
                 // 3. QA Testing Failed notification.
-                // Condition: StepOrder = 3 AND IsApproved = 0.
-                // Recipient: Developer assigned at StepOrder 2.
-                // Template: TestingFailed.cshtml.
                 await RunJobAsync(
                     "QA Testing Failed Notification",
                     emailService.SendTestingFailedNotification);
@@ -145,15 +139,6 @@ namespace VF_CR_Management_System.EmailService
                     emailService.SendISSecurityRejectionNotification);
 
                 // 6. HOD Final Approval Required notification.
-                //
-                // Trigger:
-                // StepOrder = 8 AND IsApproved = 1.
-                //
-                // Recipient:
-                // Approval.AssignedTo at StepOrder = 9.
-                //
-                // Template:
-                // HODFinalApprovalRequired.cshtml.
                 await RunJobAsync(
                     "HOD Final Approval Notification",
                     emailService.SendFinalApprovalNotification);
@@ -165,10 +150,6 @@ namespace VF_CR_Management_System.EmailService
                 await RunJobAsync(
                     "Successfully Deployed Notification",
                     emailService.SendSuccessfullyDeployedNotification);
-
-                await RunJobAsync(
-                    "Tester Assignment Notification",
-                    emailService.SendTesterAssignmentNotification);
 
                 // ---------------------------------------
                 // 5. COMPLETION

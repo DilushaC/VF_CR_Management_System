@@ -328,6 +328,7 @@ namespace VF_CR_Management_System.EmailService
                         List<string> ccEmails = new List<string>
                         {
                            "dilushac@abc.com",
+                           "nipunish@abc.com"
                         };
 
                         var request = new EmailRequest
@@ -450,10 +451,12 @@ namespace VF_CR_Management_System.EmailService
         // Recipient: Latest Step 3 AssignedTo
         // ---------------------------------------------------------
 
-        public async Task SendTesterAssignmentNotification()
+        public Task SendTesterAssignmentNotification()
         {
-            Console.WriteLine("[TesterAssignment] Delegating to the unified pending-approval notification process.");
-            await SendReminder1();
+            Console.WriteLine(
+                "[TesterAssignment] Skipped: handled by SendReminder1().");
+
+            return Task.CompletedTask;
         }
 
         // ---------------------------------------------------------
