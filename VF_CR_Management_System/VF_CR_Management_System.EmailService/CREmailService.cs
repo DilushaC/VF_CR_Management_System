@@ -327,8 +327,8 @@ namespace VF_CR_Management_System.EmailService
 
                         List<string> ccEmails = new List<string>
                         {
-                           "dilushac@abc.com",
-                           "nipunish@abc.com"
+                           "dilushac@vallibelfinance.com",
+                           "nipunish@vallibelfinance.com"
                         };
 
                         var request = new EmailRequest

@@ -220,6 +220,27 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 cr.RequestedBy = RequestedUser.FullName;
                 cr.ApproverUserName = AssignToUser.FullName;
 
+                // Get the user assigned to StepOrder 1 for this CR
+                const string getStep1AssigneeSql = @"
+                    SELECT TOP 1 AssignedBy
+                    FROM Approval
+                    WHERE CRID = @CRID
+                      AND StepID = @StepID
+                      AND Active = 1
+                    ORDER BY ApprovalID DESC;";
+
+                var step1Params = new DynamicParameters();
+                step1Params.Add("@CRID", newCrId);
+                step1Params.Add("@StepID", targetStepId);
+
+                var step1AssigneeId = Convert.ToString(
+                    _connectionService.ExecuteScalar(getStep1AssigneeSql, step1Params)
+                );
+
+                var step1Assignee = !string.IsNullOrWhiteSpace(step1AssigneeId)
+                    ? GetUser(step1AssigneeId)
+                    : null;
+
                 if (cr == null)
                 {
                     Console.WriteLine(
@@ -229,8 +250,17 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
                 List<string> ccEmails = new List<string>
                 {
-                    "dilushac@vallibelfinance.com"
+                    "dilushac@vallibelfinance.com",
+                    "nipunish@vallibelfinance.com"
                 };
+
+                // Add StepOrder 1 assigned user's email
+                if (step1Assignee != null &&
+                    !string.IsNullOrWhiteSpace(step1Assignee.Email) &&
+                    !ccEmails.Contains(step1Assignee.Email, StringComparer.OrdinalIgnoreCase))
+                {
+                    ccEmails.Add(step1Assignee.Email);
+                }
                 var request = new EmailRequest
                 {
                     To = AssignToUser.Email,
@@ -311,22 +341,22 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             try
             {
                 var query = @"
-        SELECT TOP 1
-            CRID,
-            CRNumber,
-            ChangeTitle,
-            D.DivisionName AS Division,
-            M.ModuleName AS Module,
-            P.PriorityName AS Priority,
-            RequestedDate,
-            RequesterUserName AS UserName
-        FROM CRManagementDB.dbo.ChangeRequest AS CR
-		INNER JOIN Division  AS D ON D.DivisionID = CR.DivisionID
-		INNER JOIN Module AS M ON M.ModuleID = CR.ModuleID
-		INNER JOIN Priority AS P ON P.PriorityID = CR.PriorityID
-        WHERE CRID = @CRID
-          AND  CR.Active = 1
-        ORDER BY CRID DESC;";
+                    SELECT TOP 1
+                        CRID,
+                        CRNumber,
+                        ChangeTitle,
+                        D.DivisionName AS Division,
+                        M.ModuleName AS Module,
+                        P.PriorityName AS Priority,
+                        RequestedDate,
+                        RequesterUserName AS UserName
+                    FROM CRManagementDB.dbo.ChangeRequest AS CR
+		            INNER JOIN Division  AS D ON D.DivisionID = CR.DivisionID
+		            INNER JOIN Module AS M ON M.ModuleID = CR.ModuleID
+		            INNER JOIN Priority AS P ON P.PriorityID = CR.PriorityID
+                    WHERE CRID = @CRID
+                      AND  CR.Active = 1
+                    ORDER BY CRID DESC;";
 
                 var parameters = new DynamicParameters();
                 parameters.Add("@CRID", crId);
@@ -797,7 +827,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
                 List<string> ccEmails = new List<string>
                 {
-                    "dilushac@vallibelfinance.com"
+                    "dilushac@vallibelfinance.com",
+                    "nipunish@vallibelfinance.com"
                 };
 
                 var request = new EmailRequest
@@ -1070,6 +1101,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 List<string> ccEmails = new List<string>
                 {
                     "dilushac@vallibelfinance.com",
+                    "nipunish@vallibelfinance.com"
                 };
 
                 var request = new EmailRequest
@@ -2198,7 +2230,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
 
             var emailRequest = new EmailRequest
@@ -2474,7 +2507,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
                 List<string> ccEmails = new List<string>
                 {
-                    "dilushac@vallibelfinance.com"
+                    "dilushac@vallibelfinance.com",
+                    "nipunish@vallibelfinance.com"
                 };
 
                 var request = new EmailRequest
@@ -3197,7 +3231,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
 
             var request = new EmailRequest
@@ -3235,9 +3270,10 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
         public async Task<bool> RejectAssessmentSecurityAsync(int crId, IFormCollection collection, string userName, string empId)
         {
-            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
             if (crId <= 0)
                 throw new ArgumentException("Invalid Change Request.");
+
+            var relatedAuditBefore = CaptureRelatedAuditSnapshot(crId);
 
             var rejectReason = collection["RejectReason"].ToString().Trim();
             if (string.IsNullOrWhiteSpace(rejectReason))
@@ -3249,6 +3285,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             empId = empId.Trim();
 
             const string sql = @"
+                SET NOCOUNT ON;
+
                 DECLARE @WorkflowID INT = (
                     SELECT TOP 1 WorkflowID FROM [CRManagementDB].[dbo].[Workflow]
                     WHERE WorkflowName = 'Development CR Workflow' AND Active = 1);
@@ -3272,7 +3310,7 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 IF @WorkflowID IS NULL OR @SecurityStepID IS NULL OR @SecurityRollBackStepOrder IS NULL
                    OR @DevDocStepID IS NULL OR @SecurityRejectedStatusID IS NULL
                 BEGIN
-                    SELECT CAST(0 AS BIT) AS Success;
+                    SELECT CAST(0 AS BIT) AS Success, NULL AS DevDocAssignedTo, NULL AS RequestedByUser, NULL AS DevDocStepID;
                     RETURN;
                 END
 
@@ -3281,34 +3319,63 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     WHERE CRID = @CRID AND StepID = @DevDocStepID AND Active = 1
                     ORDER BY AssignedDate ASC);
 
-                IF @DevDocAssignedTo IS NULL
+                -- StepOrder 3: Requested By user (same lookup pattern as approval flow)
+                DECLARE @RequestedByUser NVARCHAR(200) = (
+                    SELECT TOP 1 A.AssignedTo
+                    FROM [CRManagementDB].[dbo].[Approval] A
+                    INNER JOIN [CRManagementDB].[dbo].[WorkflowStep] WS
+                        ON WS.StepID = A.StepID
+                    WHERE A.CRID = @CRID
+                      AND WS.StepOrder = 3
+                      AND WS.WorkflowID = @WorkflowID
+                      AND WS.Active = 1
+                      AND A.Active = 1
+                    ORDER BY A.AssignedDate ASC, A.ApprovalID ASC);
+
+                IF @DevDocAssignedTo IS NULL OR @RequestedByUser IS NULL
                 BEGIN
-                    SELECT CAST(0 AS BIT) AS Success;
+                    SELECT CAST(0 AS BIT) AS Success, NULL AS DevDocAssignedTo, NULL AS RequestedByUser, NULL AS DevDocStepID;
                     RETURN;
                 END
 
-                BEGIN TRANSACTION;
+                BEGIN TRY
 
-                UPDATE [CRManagementDB].[dbo].[Approval]
-                SET IsApproved   = 0,
-                    ApprovalDate = @Now,
-                    Decision     = 'Rejected',
-                    Comments     = @RejectReason
-                WHERE CRID = @CRID AND StepID = @SecurityStepID AND Active = 1
-                  AND IsApproved IS NULL;
+                    BEGIN TRANSACTION;
 
-                INSERT INTO [CRManagementDB].[dbo].[Approval]
-                    (CRID, StepID, AssignedBy, AssignedTo, AssignedDate, Active)
-                VALUES
-                    (@CRID, @DevDocStepID, @EmpID, @DevDocAssignedTo, @Now, 1);
+                    UPDATE [CRManagementDB].[dbo].[Approval]
+                    SET IsApproved   = 0,
+                        ApprovalDate = @Now,
+                        Decision     = 'Rejected',
+                        Comments     = @RejectReason
+                    WHERE CRID = @CRID AND StepID = @SecurityStepID AND Active = 1
+                      AND IsApproved IS NULL;
 
-                UPDATE [CRManagementDB].[dbo].[ChangeRequest]
-                SET StatusID = @SecurityRejectedStatusID
-                WHERE CRID = @CRID AND Active = 1;
+                    IF @@ROWCOUNT = 0
+                        THROW 50001, 'Security approval could not be rejected.', 1;
 
-                COMMIT TRANSACTION;
+                    INSERT INTO [CRManagementDB].[dbo].[Approval]
+                        (CRID, StepID, AssignedBy, AssignedTo, AssignedDate, Active)
+                    VALUES
+                        (@CRID, @DevDocStepID, @EmpID, @DevDocAssignedTo, @Now, 1);
 
-                SELECT CAST(1 AS BIT) AS Success;";
+                    UPDATE [CRManagementDB].[dbo].[ChangeRequest]
+                    SET StatusID = @SecurityRejectedStatusID
+                    WHERE CRID = @CRID AND Active = 1;
+
+                    COMMIT TRANSACTION;
+
+                    SELECT CAST(1 AS BIT) AS Success, @DevDocAssignedTo AS DevDocAssignedTo,
+                           @RequestedByUser AS RequestedByUser, @DevDocStepID AS DevDocStepID;
+
+                END TRY
+                BEGIN CATCH
+
+                    IF @@TRANCOUNT > 0
+                        ROLLBACK TRANSACTION;
+
+                    THROW;
+
+                END CATCH;";
 
             var parameters = new DynamicParameters();
             parameters.Add("@CRID", crId);
@@ -3316,13 +3383,73 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             parameters.Add("@RejectReason", rejectReason);
             parameters.Add("@Now", DateTime.Now);
 
-            var success = _connectionService.ExecuteScalar(sql, parameters);
-            bool securityRejectResult = success != null && success != DBNull.Value && Convert.ToBoolean(success);
+            // Use a row-returning call instead of ExecuteScalar, since we now need
+            // DevDocAssignedTo / RequestedByUser / DevDocStepID back too.
+            var resultTable = _connectionService.ReturnWithPara(sql, parameters);
+
+            if (resultTable == null || resultTable.Rows.Count == 0)
+                return false;
+
+            var row = resultTable.Rows[0];
+
+            bool securityRejectResult =
+                row["Success"] != DBNull.Value && Convert.ToBoolean(row["Success"]);
+
+            if (!securityRejectResult)
+                return false;
 
             WriteRelatedTableAuditChanges(relatedAuditBefore, crId, empId, "RejectAssessmentSecurity");
+
+            string devDocAssignedTo = row["DevDocAssignedTo"]?.ToString();
+            string requestedByUserId = row["RequestedByUser"]?.ToString();
+            int devDocStepId = row["DevDocStepID"] == DBNull.Value
+                ? 0
+                : Convert.ToInt32(row["DevDocStepID"]);
+
+            if (string.IsNullOrWhiteSpace(devDocAssignedTo))
+                throw new InvalidOperationException($"Dev Doc AssignedTo user not found for CR: {crId}");
+
+            if (string.IsNullOrWhiteSpace(requestedByUserId))
+                throw new InvalidOperationException($"StepOrder 3 AssignedTo user not found for CR: {crId}");
+
+            var cr = GetChangeRequest(crId);
+
+            if (cr == null)
+                throw new InvalidOperationException($"Change Request not found: {crId}");
+
+            var assignToUser = GetUser(devDocAssignedTo);
+            var requestedByUser = GetUser(requestedByUserId);
+
+            if (assignToUser == null || requestedByUser == null)
+                throw new InvalidOperationException($"Unable to retrieve assigned user details for CR: {crId}");
+
+            cr.ApproverUserName = assignToUser.FullName;
+            cr.RequestedBy = requestedByUser.FullName;
+
+            List<string> ccEmails = new List<string>
+            {
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
+            };
+
+            var request = new EmailRequest
+            {
+                To = assignToUser.Email,
+                Subject = "CR Management System | IS Security Review Rejected",
+                TemplateName = "ISOfficerRejection",
+                ccEmailsModel = ccEmails,
+                Model = crId,
+                CrModel = cr
+            };
+
+            await _emailService.SendAsync(request);
+
+            InsertEmailNotification(
+                crId, devDocAssignedTo, devDocStepId,
+                assignToUser.Email, "ISOfficerRejection");
+
             return securityRejectResult;
         }
-
 
         public async Task<bool> CreateTestingAsync(
             int crId,
@@ -3789,7 +3916,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
 
             // Send the appropriate notification.
@@ -4034,7 +4162,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
 
             var request = new EmailRequest
@@ -4325,7 +4454,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             // CC recipients
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
 
             var request = new EmailRequest
@@ -4544,7 +4674,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
 
             var request = new EmailRequest
@@ -4773,8 +4904,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@abc.com",
-                "nipunish@abc.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
 
             var request = new EmailRequest
@@ -5110,7 +5241,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
 
             // Send notification to StepOrder 3 AssignedTo user.
@@ -5533,7 +5665,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
 
             var emailRequest = new EmailRequest
@@ -5866,7 +5999,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@vallibelfinance.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
 
             var emailRequest = new EmailRequest
