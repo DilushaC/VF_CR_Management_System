@@ -253,13 +253,8 @@ namespace VF_CR_Management_System.EmailService
                 if (!pendingApprovals.Any())
                     return;
 
-                var alreadyNotified = GetAlreadyNotified(
-                    pendingApprovals.Select(x => x.CRID).Distinct().ToList());
-
                 pendingApprovals = pendingApprovals
                     .Where(x => StepTemplateMap.ContainsKey(x.StepOrder))
-                    .Where(x => !alreadyNotified.Contains(
-                        (x.CRID, x.StepOrder, x.AssignedTo)))
                     .ToList();
 
                 if (!pendingApprovals.Any())
@@ -332,9 +327,7 @@ namespace VF_CR_Management_System.EmailService
 
                         List<string> ccEmails = new List<string>
                         {
-                           "dilushac@vallibelfinance.com",
-                           "kasunperera@vallibelfinance.com",
-                           "nipunish@vallibelfinance.com"
+                           "dilushac@abc.com",
                         };
 
                         var request = new EmailRequest
@@ -589,17 +582,6 @@ namespace VF_CR_Management_System.EmailService
                         {
                             Console.WriteLine(
                                 $"[FinalApproval] Final approver email not found: {finalApproverUserName}");
-                            continue;
-                        }
-
-                        if (IsNotificationAlreadySent(
-                                approval.CRID,
-                                approval.FinalApproverAssignedTo,
-                                approval.FinalApprovalStepID,
-                                "ApprovalNotification"))
-                        {
-                            Console.WriteLine(
-                                $"[FinalApproval] Already notified. CRID={approval.CRID}");
                             continue;
                         }
 
@@ -975,20 +957,6 @@ namespace VF_CR_Management_System.EmailService
                     return;
                 }
 
-                // All assigned notifications use the same notification type.
-                // The actual workflow StepID differentiates the notification.
-                if (IsNotificationAlreadySent(
-                        crId,
-                        assignedToUserId,
-                        stepId,
-                        "ApprovalNotification"))
-                {
-                    Console.WriteLine(
-                        $"[{logTag}] Notification already exists. " +
-                        $"CRID={crId}, ApprovalID={approvalId}");
-                    return;
-                }
-
                 PopulateChangeRequest(
                     cr,
                     userLookup,
@@ -1191,77 +1159,77 @@ namespace VF_CR_Management_System.EmailService
         // 15. CHECK EXISTING NOTIFICATIONS
         // ---------------------------------------------------------
 
-        private bool IsNotificationAlreadySent(
-            int crId,
-            int empNo,
-            int stepId,
-            string notificationType)
-        {
-            var query = @"
-                SELECT COUNT(1)
-                FROM CRManagementDB.dbo.EmailNotification
-                WHERE CRID = @CRID
-                  AND EmpNo = @EmpNo
-                  AND StepID = @StepID
-                  AND NotificationType = @NotificationType
-                  AND Active = 1";
+        //private bool IsNotificationAlreadySent(
+        //    int crId,
+        //    int empNo,
+        //    int stepId,
+        //    string notificationType)
+        //{
+        //    var query = @"
+        //        SELECT COUNT(1)
+        //        FROM CRManagementDB.dbo.EmailNotification
+        //        WHERE CRID = @CRID
+        //          AND EmpNo = @EmpNo
+        //          AND StepID = @StepID
+        //          AND NotificationType = @NotificationType
+        //          AND Active = 1";
 
-            var parameters = new DynamicParameters();
-            parameters.Add("@CRID", crId);
-            parameters.Add("@EmpNo", empNo);
-            parameters.Add("@StepID", stepId);
-            parameters.Add("@NotificationType", notificationType);
+        //    var parameters = new DynamicParameters();
+        //    parameters.Add("@CRID", crId);
+        //    parameters.Add("@EmpNo", empNo);
+        //    parameters.Add("@StepID", stepId);
+        //    parameters.Add("@NotificationType", notificationType);
 
-            var table = _connectionService.ReturnWithPara(query, parameters);
+        //    var table = _connectionService.ReturnWithPara(query, parameters);
 
-            return table.Rows.Count > 0 &&
-                   Convert.ToInt32(table.Rows[0][0]) > 0;
-        }
+        //    return table.Rows.Count > 0 &&
+        //           Convert.ToInt32(table.Rows[0][0]) > 0;
+        //}
 
-        private HashSet<(int CRID, int StepOrder, int AssignedTo)>
-            GetAlreadyNotified(List<int> crIds)
-        {
-            var result =
-                new HashSet<(int CRID, int StepOrder, int AssignedTo)>();
+        //private HashSet<(int CRID, int StepOrder, int AssignedTo)>
+        //    GetAlreadyNotified(List<int> crIds)
+        //{
+        //    var result =
+        //        new HashSet<(int CRID, int StepOrder, int AssignedTo)>();
 
-            if (crIds == null || !crIds.Any())
-                return result;
+        //    if (crIds == null || !crIds.Any())
+        //        return result;
 
-            var query = @"
-                SELECT
-                    e.CRID,
-                    ws.StepOrder,
-                    e.EmpNo
-                FROM CRManagementDB.dbo.EmailNotification e
-                INNER JOIN CRManagementDB.dbo.WorkflowStep ws
-                    ON ws.StepID = e.StepID
-                WHERE e.CRID IN @CRIds
-                  AND e.Active = 1
-                  AND ws.Active = 1
-                  AND ws.WorkflowID = @WorkflowID
-                  AND
-                  (
-                      e.NotificationType = 'ApprovalNotification'
-                      OR e.NotificationType IS NULL
-                  )";
+        //    var query = @"
+        //        SELECT
+        //            e.CRID,
+        //            ws.StepOrder,
+        //            e.EmpNo
+        //        FROM CRManagementDB.dbo.EmailNotification e
+        //        INNER JOIN CRManagementDB.dbo.WorkflowStep ws
+        //            ON ws.StepID = e.StepID
+        //        WHERE e.CRID IN @CRIds
+        //          AND e.Active = 1
+        //          AND ws.Active = 1
+        //          AND ws.WorkflowID = @WorkflowID
+        //          AND
+        //          (
+        //              e.NotificationType = 'ApprovalNotification'
+        //              OR e.NotificationType IS NULL
+        //          )";
 
-            var parameters = new DynamicParameters();
-            parameters.Add("@CRIds", crIds);
-            parameters.Add("@WorkflowID", WorkflowID);
+        //    var parameters = new DynamicParameters();
+        //    parameters.Add("@CRIds", crIds);
+        //    parameters.Add("@WorkflowID", WorkflowID);
 
-            var table = _connectionService.ReturnWithPara(query, parameters);
+        //    var table = _connectionService.ReturnWithPara(query, parameters);
 
-            foreach (DataRow row in table.Rows)
-            {
-                result.Add((
-                    Convert.ToInt32(row["CRID"]),
-                    Convert.ToInt32(row["StepOrder"]),
-                    Convert.ToInt32(row["EmpNo"])
-                ));
-            }
+        //    foreach (DataRow row in table.Rows)
+        //    {
+        //        result.Add((
+        //            Convert.ToInt32(row["CRID"]),
+        //            Convert.ToInt32(row["StepOrder"]),
+        //            Convert.ToInt32(row["EmpNo"])
+        //        ));
+        //    }
 
-            return result;
-        }
+        //    return result;
+        //}
 
         // ---------------------------------------------------------
         // 16. INSERT EMAIL NOTIFICATION
