@@ -250,8 +250,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
                 List<string> ccEmails = new List<string>
                 {
-                    "dilushac@abc.com",
-                    "nipunish@abc.com"
+                    "dilushac@vallibelfinance.com",
+                    "nipunish@vallibelfinance.com"
                 };
 
                 // Add StepOrder 1 assigned user's email
@@ -827,8 +827,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
                 List<string> ccEmails = new List<string>
                 {
-                    "dilushac@abc.com",
-                    "nipunish@abc.com"
+                    "dilushac@vallibelfinance.com",
+                    "nipunish@vallibelfinance.com"
                 };
 
                 var request = new EmailRequest
@@ -1076,37 +1076,48 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             {
                 // Get Step Order 1 assigned-by and assigned-to users
                 const string getStep1UsersSql = @"
-                    SELECT DISTINCT u.Email
-                    FROM Approval a
-                    INNER JOIN WorkflowStep ws ON a.StepID = ws.StepID
-                    INNER JOIN [User] u ON
-                        u.EmployeeId = a.AssignedBy
-                        OR u.EmployeeId = a.AssignedTo
-                    WHERE a.CRID = @CRID
-                      AND ws.WorkflowID = @WorkflowID
-                      AND ws.StepOrder = 1
-                      AND a.Active = 1
-                      AND u.Active = 1
-                      AND u.Email IS NOT NULL
-                      AND LTRIM(RTRIM(u.Email)) <> '';";
+                    SELECT AssignedBy, AssignedTo
+                    FROM Approval A
+                    INNER JOIN WorkflowStep WS ON A.StepID = WS.StepID
+                    WHERE A.CRID = @CRID
+                      AND WS.WorkflowID = @WorkflowID
+                      AND WS.StepOrder = 1
+                      AND WS.Active = 1
+                      AND A.Active = 1;";
 
                 var step1Params = new DynamicParameters();
                 step1Params.Add("@CRID", crId);
                 step1Params.Add("@WorkflowID", workflowId);
 
-                var step1Emails = _connectionService
-                    .Query<string>(getStep1UsersSql, step1Params)
-                    .ToList();
+                var step1UsersTable = _connectionService.ReturnWithPara(
+                    getStep1UsersSql, step1Params);
+
+                var step1EmployeeIds = new HashSet<string>(
+                    StringComparer.OrdinalIgnoreCase);
+
+                if (step1UsersTable != null)
+                {
+                    foreach (DataRow row in step1UsersTable.Rows)
+                    {
+                        string assignedBy = row["AssignedBy"]?.ToString()?.Trim();
+                        string assignedTo = row["AssignedTo"]?.ToString()?.Trim();
+
+                        if (!string.IsNullOrWhiteSpace(assignedBy))
+                            step1EmployeeIds.Add(assignedBy);
+
+                        if (!string.IsNullOrWhiteSpace(assignedTo))
+                            step1EmployeeIds.Add(assignedTo);
+                    }
+                }
+
                 var cr = GetChangeRequest(crId);
 
                 if (cr == null)
                 {
-                    Console.WriteLine(
-                        $"[Approve] Change Request not found: {crId}");
+                    Console.WriteLine($"[Approve] Change Request not found: {crId}");
                     return false;
                 }
 
-                // Get StepOrder 2 assigned user only
                 var assignedToUser = GetUser(Convert.ToString(approverId));
 
                 if (assignedToUser == null)
@@ -1121,19 +1132,27 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 cr.RequestedBy = requestedUser?.FullName ?? "";
                 cr.ApproverUserName = assignedToUser.FullName;
 
+                // Prepare CC emails
                 List<string> ccEmails = new List<string>
                 {
-                    "dilushac@abc.com",
-                    "nipunish@abc.com"
+                    "dilushac@vallibelfinance.com",
+                    "nipunish@vallibelfinance.com"
                 };
 
                 // Add Step Order 1 AssignedBy and AssignedTo emails
-                ccEmails.AddRange(step1Emails);
+                foreach (string employeeId in step1EmployeeIds)
+                {
+                    var user = GetUser(employeeId);
 
-                // Remove duplicates and invalid/empty addresses
+                    if (user != null && !string.IsNullOrWhiteSpace(user.Email))
+                    {
+                        ccEmails.Add(user.Email.Trim());
+                    }
+                }
+
+                // Remove duplicate and empty email addresses
                 ccEmails = ccEmails
                     .Where(email => !string.IsNullOrWhiteSpace(email))
-                    .Select(email => email.Trim())
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
 
@@ -2263,8 +2282,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@abc.com",
-                "nipunish@abc.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
 
             var emailRequest = new EmailRequest
@@ -2538,11 +2557,82 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                 cr.RequestedBy = requestedUser.FullName;
                 cr.ApproverUserName = assignedToUser.FullName;
 
+                // Get Step Order 1 AssignedBy and Step Order 2 AssignedTo
+                const string getCcUsersSql = @"
+                    SELECT
+                        WS.StepOrder,
+                        A.AssignedBy,
+                        A.AssignedTo
+                    FROM Approval A
+                    INNER JOIN WorkflowStep WS
+                        ON WS.StepID = A.StepID
+                    INNER JOIN Workflow W
+                        ON W.WorkflowID = WS.WorkflowID
+                    WHERE A.CRID = @CRID
+                      AND WS.StepOrder IN (1, 2)
+                      AND WS.Active = 1
+                      AND W.WorkflowName = 'Development CR Workflow'
+                      AND W.Active = 1
+                      AND A.Active = 1
+                    ORDER BY A.ApprovalID DESC;";
+
+                var ccParameters = new DynamicParameters();
+                ccParameters.Add("@CRID", crId);
+
+                var ccUsersTable = _connectionService.ReturnWithPara(
+                    getCcUsersSql, ccParameters);
+
+                var ccEmployeeIds = new HashSet<string>(
+                    StringComparer.OrdinalIgnoreCase);
+
+                if (ccUsersTable != null)
+                {
+                    foreach (DataRow row in ccUsersTable.Rows)
+                    {
+                        int stepOrder = Convert.ToInt32(row["StepOrder"]);
+
+                        string assignedBy = row["AssignedBy"]?.ToString()?.Trim();
+                        string assignedTo = row["AssignedTo"]?.ToString()?.Trim();
+
+                        // Step Order 1 - AssignedBy
+                        if (stepOrder == 1 &&
+                            !string.IsNullOrWhiteSpace(assignedBy))
+                        {
+                            ccEmployeeIds.Add(assignedBy);
+                        }
+
+                        // Step Order 2 - AssignedTo
+                        if (stepOrder == 2 &&
+                            !string.IsNullOrWhiteSpace(assignedTo))
+                        {
+                            ccEmployeeIds.Add(assignedTo);
+                        }
+                    }
+                }
+
                 List<string> ccEmails = new List<string>
                 {
-                    "dilushac@abc.com",
-                    "nipunish@abc.com"
+                    "dilushac@vallibelfinance.com",
+                    "nipunish@vallibelfinance.com"
                 };
+
+                // Resolve employee IDs to email addresses
+                foreach (string employeeId in ccEmployeeIds)
+                {
+                    var ccUser = GetUser(employeeId);
+
+                    if (ccUser != null &&
+                        !string.IsNullOrWhiteSpace(ccUser.Email))
+                    {
+                        ccEmails.Add(ccUser.Email.Trim());
+                    }
+                }
+
+                // Remove duplicates
+                ccEmails = ccEmails
+                    .Where(email => !string.IsNullOrWhiteSpace(email))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
 
                 var request = new EmailRequest
                 {
@@ -3262,11 +3352,86 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             cr.RequestedBy = requestedByUser.FullName;
 
 
+            // Get CC users: Step 1 AssignedBy, Step 1 AssignedTo,
+            // Step 2 AssignedTo and Step 5 AssignedTo.
+            const string getCcUsersSql = @"
+                SELECT
+                    WS.StepOrder,
+                    A.AssignedBy,
+                    A.AssignedTo
+                FROM [CRManagementDB].[dbo].[Approval] A
+                INNER JOIN [CRManagementDB].[dbo].[WorkflowStep] WS
+                    ON WS.StepID = A.StepID
+                INNER JOIN [CRManagementDB].[dbo].[Workflow] W
+                    ON W.WorkflowID = WS.WorkflowID
+                WHERE A.CRID = @CRID
+                  AND WS.StepOrder IN (1, 2, 5)
+                  AND WS.Active = 1
+                  AND W.WorkflowName = 'Development CR Workflow'
+                  AND W.Active = 1
+                  AND A.Active = 1
+                ORDER BY A.ApprovalID DESC;";
+
+            var ccParams = new DynamicParameters();
+            ccParams.Add("@CRID", crId);
+
+            var ccUsersTable = _connectionService.ReturnWithPara(
+                getCcUsersSql, ccParams);
+
+            var ccEmployeeIds = new HashSet<string>(
+                StringComparer.OrdinalIgnoreCase);
+
+            if (ccUsersTable != null)
+            {
+                foreach (DataRow row in ccUsersTable.Rows)
+                {
+                    int stepOrder = Convert.ToInt32(row["StepOrder"]);
+
+                    string assignedBy = row["AssignedBy"]?.ToString()?.Trim();
+                    string assignedTo = row["AssignedTo"]?.ToString()?.Trim();
+
+                    // Step Order 1 - AssignedBy
+                    if (stepOrder == 1 &&
+                        !string.IsNullOrWhiteSpace(assignedBy))
+                    {
+                        ccEmployeeIds.Add(assignedBy);
+                    }
+
+                    // Step Order 1 - AssignedTo
+                    // Step Order 2 - AssignedTo
+                    // Step Order 5 - AssignedTo
+                    if ((stepOrder == 1 || stepOrder == 2 || stepOrder == 5) &&
+                        !string.IsNullOrWhiteSpace(assignedTo))
+                    {
+                        ccEmployeeIds.Add(assignedTo);
+                    }
+                }
+            }
+
+            // Prepare CC email list
             List<string> ccEmails = new List<string>
             {
-                "dilushac@abc.com",
-                "nipunish@abc.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
+
+            // Resolve employee IDs to email addresses
+            foreach (string employeeId in ccEmployeeIds)
+            {
+                var ccUser = GetUser(employeeId);
+
+                if (ccUser != null &&
+                    !string.IsNullOrWhiteSpace(ccUser.Email))
+                {
+                    ccEmails.Add(ccUser.Email.Trim());
+                }
+            }
+
+            // Remove duplicate and empty email addresses
+            ccEmails = ccEmails
+                .Where(email => !string.IsNullOrWhiteSpace(email))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
             var request = new EmailRequest
             {
@@ -3461,8 +3626,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@abc.com",
-                "nipunish@abc.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
 
             var request = new EmailRequest
@@ -3947,11 +4112,84 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             cr.RequestedBy = requestedByUser.FullName;
             cr.ApproverUserName = assignToUser.FullName;
 
+            // Get CC users: Step 1 AssignedBy, Step 7 AssignedTo, Step 3 AssignedTo
+            const string getCcUsersSql = @"
+                SELECT
+                    WS.StepOrder,
+                    A.AssignedBy,
+                    A.AssignedTo
+                FROM [CRManagementDB].[dbo].[Approval] A
+                INNER JOIN [CRManagementDB].[dbo].[WorkflowStep] WS
+                    ON WS.StepID = A.StepID
+                INNER JOIN [CRManagementDB].[dbo].[Workflow] W
+                    ON W.WorkflowID = WS.WorkflowID
+                WHERE A.CRID = @CRID
+                  AND WS.StepOrder IN (1, 3, 7)
+                  AND WS.Active = 1
+                  AND W.WorkflowName = 'Development CR Workflow'
+                  AND W.Active = 1
+                  AND A.Active = 1
+                ORDER BY A.ApprovalID DESC;";
+
+            var ccParams = new DynamicParameters();
+            ccParams.Add("@CRID", crId);
+
+            var ccUsersTable = _connectionService.ReturnWithPara(
+                getCcUsersSql,
+                ccParams);
+
+            var ccEmployeeIds = new HashSet<string>(
+                StringComparer.OrdinalIgnoreCase);
+
+            if (ccUsersTable != null)
+            {
+                foreach (DataRow row in ccUsersTable.Rows)
+                {
+                    int stepOrder = Convert.ToInt32(row["StepOrder"]);
+
+                    string assignedBy = row["AssignedBy"]?.ToString()?.Trim();
+                    string assignedTo = row["AssignedTo"]?.ToString()?.Trim();
+
+                    // StepOrder 1 - AssignedBy
+                    if (stepOrder == 1 &&
+                        !string.IsNullOrWhiteSpace(assignedBy))
+                    {
+                        ccEmployeeIds.Add(assignedBy);
+                    }
+
+                    // StepOrder 3 and 7 - AssignedTo
+                    if ((stepOrder == 3 || stepOrder == 7) &&
+                        !string.IsNullOrWhiteSpace(assignedTo))
+                    {
+                        ccEmployeeIds.Add(assignedTo);
+                    }
+                }
+            }
+
+            // Prepare CC email list
             List<string> ccEmails = new List<string>
             {
-                "dilushac@abc.com",
-                "nipunish@abc.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
+
+            // Resolve employee IDs to email addresses
+            foreach (string employeeId in ccEmployeeIds)
+            {
+                var ccUser = GetUser(employeeId);
+
+                if (ccUser != null &&
+                    !string.IsNullOrWhiteSpace(ccUser.Email))
+                {
+                    ccEmails.Add(ccUser.Email.Trim());
+                }
+            }
+
+            // Remove duplicate email addresses
+            ccEmails = ccEmails
+                .Where(email => !string.IsNullOrWhiteSpace(email))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
             // Send the appropriate notification.
             var request = new EmailRequest
@@ -4193,11 +4431,84 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             cr.RequestedBy = assignToUser.FullName;
             cr.ApproverUserName = assignToUser.FullName;
 
+            // Get CC users: Step 1 AssignedBy, Step 1 AssignedTo, Step 7 AssignedTo
+            const string getCcUsersSql = @"
+                SELECT
+                    WS.StepOrder,
+                    A.AssignedBy,
+                    A.AssignedTo
+                FROM [CRManagementDB].[dbo].[Approval] A
+                INNER JOIN [CRManagementDB].[dbo].[WorkflowStep] WS
+                    ON WS.StepID = A.StepID
+                INNER JOIN [CRManagementDB].[dbo].[Workflow] W
+                    ON W.WorkflowID = WS.WorkflowID
+                WHERE A.CRID = @CRID
+                  AND WS.StepOrder IN (1, 7)
+                  AND WS.Active = 1
+                  AND W.WorkflowName = 'Development CR Workflow'
+                  AND W.Active = 1
+                  AND A.Active = 1
+                ORDER BY A.ApprovalID DESC;";
+
+            var ccParams = new DynamicParameters();
+            ccParams.Add("@CRID", crId);
+
+            var ccUsersTable = _connectionService.ReturnWithPara(
+                getCcUsersSql,
+                ccParams);
+
+            var ccEmployeeIds = new HashSet<string>(
+                StringComparer.OrdinalIgnoreCase);
+
+            if (ccUsersTable != null)
+            {
+                foreach (DataRow row in ccUsersTable.Rows)
+                {
+                    int stepOrder = Convert.ToInt32(row["StepOrder"]);
+
+                    string assignedBy = row["AssignedBy"]?.ToString()?.Trim();
+                    string assignedTo = row["AssignedTo"]?.ToString()?.Trim();
+
+                    // StepOrder 1 - AssignedBy
+                    if (stepOrder == 1 &&
+                        !string.IsNullOrWhiteSpace(assignedBy))
+                    {
+                        ccEmployeeIds.Add(assignedBy);
+                    }
+
+                    // StepOrder 1 and 7 - AssignedTo
+                    if ((stepOrder == 1 || stepOrder == 7) &&
+                        !string.IsNullOrWhiteSpace(assignedTo))
+                    {
+                        ccEmployeeIds.Add(assignedTo);
+                    }
+                }
+            }
+
+            // Prepare CC email list
             List<string> ccEmails = new List<string>
             {
-                "dilushac@abc.com",
-                "nipunish@abc.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
+
+            // Resolve employee IDs to email addresses
+            foreach (string employeeId in ccEmployeeIds)
+            {
+                var ccUser = GetUser(employeeId);
+
+                if (ccUser != null &&
+                    !string.IsNullOrWhiteSpace(ccUser.Email))
+                {
+                    ccEmails.Add(ccUser.Email.Trim());
+                }
+            }
+
+            // Remove duplicate email addresses
+            ccEmails = ccEmails
+                .Where(email => !string.IsNullOrWhiteSpace(email))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
             var request = new EmailRequest
             {
@@ -4484,12 +4795,90 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             cr.RequestedBy = requestedUser.FullName;
             cr.ApproverUserName = assignToUser.FullName;
 
-            // CC recipients
+            // Get CC users: Step 1 AssignedBy, Step 1 AssignedTo, Step 2 AssignedTo
+            const string getCcUsersSql = @"
+                SELECT
+                    WS.StepOrder,
+                    A.AssignedBy,
+                    A.AssignedTo
+                FROM Approval A
+                INNER JOIN WorkflowStep WS
+                    ON WS.StepID = A.StepID
+                INNER JOIN Workflow W
+                    ON W.WorkflowID = WS.WorkflowID
+                WHERE A.CRID = @CRID
+                    AND WS.StepOrder IN (1, 2)
+                    AND WS.Active = 1
+                    AND W.WorkflowName = 'Development CR Workflow'
+                    AND W.Active = 1
+                    AND A.Active = 1
+                ORDER BY A.ApprovalID DESC;";
+
+            var ccParams = new DynamicParameters();
+            ccParams.Add("@CRID", crId);
+
+            var ccUsersTable = _connectionService.ReturnWithPara(
+                getCcUsersSql, ccParams);
+
+            var ccEmployeeIds = new HashSet<string>(
+                StringComparer.OrdinalIgnoreCase);
+
+            if (ccUsersTable != null)
+            {
+                foreach (DataRow row in ccUsersTable.Rows)
+                {
+                    int stepOrder = Convert.ToInt32(row["StepOrder"]);
+
+                    string assignedBy = row["AssignedBy"]?.ToString()?.Trim();
+                    string assignedTo = row["AssignedTo"]?.ToString()?.Trim();
+
+                    // Step Order 1 - AssignedBy
+                    if (stepOrder == 1 &&
+                        !string.IsNullOrWhiteSpace(assignedBy))
+                    {
+                        ccEmployeeIds.Add(assignedBy);
+                    }
+
+                    // Step Order 1 - AssignedTo
+                    if (stepOrder == 1 &&
+                        !string.IsNullOrWhiteSpace(assignedTo))
+                    {
+                        ccEmployeeIds.Add(assignedTo);
+                    }
+
+                    // Step Order 2 - AssignedTo
+                    if (stepOrder == 2 &&
+                        !string.IsNullOrWhiteSpace(assignedTo))
+                    {
+                        ccEmployeeIds.Add(assignedTo);
+                    }
+                }
+            }
+
+            // Prepare CC email list
             List<string> ccEmails = new List<string>
             {
-                "dilushac@abc.com",
-                "nipunish@abc.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
+
+            // Resolve employee IDs to email addresses
+            foreach (string employeeId in ccEmployeeIds)
+            {
+                var ccUser = GetUser(employeeId);
+
+                if (ccUser != null &&
+                    !string.IsNullOrWhiteSpace(ccUser.Email))
+                {
+                    ccEmails.Add(ccUser.Email.Trim());
+                }
+            }
+
+            // Remove duplicate email addresses
+            ccEmails = ccEmails
+                .Where(email => !string.IsNullOrWhiteSpace(email))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
             var request = new EmailRequest
             {
@@ -4707,8 +5096,8 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
 
             List<string> ccEmails = new List<string>
             {
-                "dilushac@abc.com",
-                "nipunish@abc.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
 
             var request = new EmailRequest
@@ -4935,11 +5324,84 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             cr.RequestedBy = requestedByUser.FullName;
             cr.ApproverUserName = assignToUser.FullName;
 
+            // Get CC users: Step 1 AssignedBy, Step 1 AssignedTo, Step 5 AssignedTo
+            const string getCcUsersSql = @"
+                SELECT
+                    WS.StepOrder,
+                    A.AssignedBy,
+                    A.AssignedTo
+                FROM [CRManagementDB].[dbo].[Approval] A
+                INNER JOIN [CRManagementDB].[dbo].[WorkflowStep] WS
+                    ON WS.StepID = A.StepID
+                INNER JOIN [CRManagementDB].[dbo].[Workflow] W
+                    ON W.WorkflowID = WS.WorkflowID
+                WHERE A.CRID = @CRID
+                  AND WS.StepOrder IN (1, 5)
+                  AND WS.Active = 1
+                  AND W.WorkflowName = 'Development CR Workflow'
+                  AND W.Active = 1
+                  AND A.Active = 1
+                ORDER BY A.ApprovalID DESC;";
+
+            var ccParams = new DynamicParameters();
+            ccParams.Add("@CRID", crId);
+
+            var ccUsersTable = _connectionService.ReturnWithPara(
+                getCcUsersSql, ccParams);
+
+            var ccEmployeeIds = new HashSet<string>(
+                StringComparer.OrdinalIgnoreCase);
+
+            if (ccUsersTable != null)
+            {
+                foreach (DataRow row in ccUsersTable.Rows)
+                {
+                    int stepOrder = Convert.ToInt32(row["StepOrder"]);
+
+                    string assignedBy = row["AssignedBy"]?.ToString()?.Trim();
+                    string assignedTo = row["AssignedTo"]?.ToString()?.Trim();
+
+                    // Step Order 1 - AssignedBy
+                    if (stepOrder == 1 &&
+                        !string.IsNullOrWhiteSpace(assignedBy))
+                    {
+                        ccEmployeeIds.Add(assignedBy);
+                    }
+
+                    // Step Order 1 - AssignedTo
+                    // Step Order 5 - AssignedTo
+                    if ((stepOrder == 1 || stepOrder == 5) &&
+                        !string.IsNullOrWhiteSpace(assignedTo))
+                    {
+                        ccEmployeeIds.Add(assignedTo);
+                    }
+                }
+            }
+
+            // Prepare CC email list
             List<string> ccEmails = new List<string>
             {
-                "dilushac@abc.com",
-                "nipunish@abc.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
+
+            // Resolve employee IDs to email addresses
+            foreach (string employeeId in ccEmployeeIds)
+            {
+                var ccUser = GetUser(employeeId);
+
+                if (ccUser != null &&
+                    !string.IsNullOrWhiteSpace(ccUser.Email))
+                {
+                    ccEmails.Add(ccUser.Email.Trim());
+                }
+            }
+
+            // Remove duplicate email addresses
+            ccEmails = ccEmails
+                .Where(email => !string.IsNullOrWhiteSpace(email))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
             var request = new EmailRequest
             {
@@ -5272,11 +5734,83 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             cr.RequestedBy = requestedByUser.FullName;
             cr.ApproverUserName = approverUser.FullName;
 
+            // Get CC users: Step 1 AssignedBy, Step 1 AssignedTo, Step 7 AssignedTo
+            const string getCcUsersSql = @"
+                SELECT
+                    WS.StepOrder,
+                    A.AssignedBy,
+                    A.AssignedTo
+                FROM [CRManagementDB].[dbo].[Approval] A
+                INNER JOIN [CRManagementDB].[dbo].[WorkflowStep] WS
+                    ON WS.StepID = A.StepID
+                INNER JOIN [CRManagementDB].[dbo].[Workflow] W
+                    ON W.WorkflowID = WS.WorkflowID
+                WHERE A.CRID = @CRID
+                  AND WS.StepOrder IN (1, 7)
+                  AND WS.Active = 1
+                  AND W.WorkflowName = 'Development CR Workflow'
+                  AND W.Active = 1
+                  AND A.Active = 1
+                ORDER BY A.ApprovalID DESC;";
+
+            var ccParams = new DynamicParameters();
+            ccParams.Add("@CRID", crId);
+
+            var ccUsersTable = _connectionService.ReturnWithPara(
+                getCcUsersSql, ccParams);
+
+            var ccEmployeeIds = new HashSet<string>(
+                StringComparer.OrdinalIgnoreCase);
+
+            if (ccUsersTable != null)
+            {
+                foreach (DataRow row in ccUsersTable.Rows)
+                {
+                    int stepOrder = Convert.ToInt32(row["StepOrder"]);
+
+                    string assignedBy = row["AssignedBy"]?.ToString()?.Trim();
+                    string assignedTo = row["AssignedTo"]?.ToString()?.Trim();
+
+                    // Step Order 1 - AssignedBy
+                    if (stepOrder == 1 &&
+                        !string.IsNullOrWhiteSpace(assignedBy))
+                    {
+                        ccEmployeeIds.Add(assignedBy);
+                    }
+
+                    // Step Order 1 - AssignedTo and Step Order 7 - AssignedTo
+                    if ((stepOrder == 1 || stepOrder == 7) &&
+                        !string.IsNullOrWhiteSpace(assignedTo))
+                    {
+                        ccEmployeeIds.Add(assignedTo);
+                    }
+                }
+            }
+
+            // Prepare CC email list
             List<string> ccEmails = new List<string>
             {
-                "dilushac@abc.com",
-                "nipunish@abc.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
+
+            // Resolve employee IDs to email addresses
+            foreach (string employeeId in ccEmployeeIds)
+            {
+                var ccUser = GetUser(employeeId);
+
+                if (ccUser != null &&
+                    !string.IsNullOrWhiteSpace(ccUser.Email))
+                {
+                    ccEmails.Add(ccUser.Email.Trim());
+                }
+            }
+
+            // Remove duplicate email addresses
+            ccEmails = ccEmails
+                .Where(email => !string.IsNullOrWhiteSpace(email))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
             // Send notification to StepOrder 3 AssignedTo user.
             var request = new EmailRequest
@@ -5696,11 +6230,84 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             cr.RequestedBy = assignToUser.FullName;
             cr.ApproverUserName = assignToUser.FullName;
 
+            // Get CC users: Step 1 AssignedBy, Step 1 AssignedTo, Step 9 AssignedTo
+            const string getCcUsersSql = @"
+                SELECT
+                    WS.StepOrder,
+                    A.AssignedBy,
+                    A.AssignedTo
+                FROM [CRManagementDB].[dbo].[Approval] A
+                INNER JOIN [CRManagementDB].[dbo].[WorkflowStep] WS
+                    ON WS.StepID = A.StepID
+                INNER JOIN [CRManagementDB].[dbo].[Workflow] W
+                    ON W.WorkflowID = WS.WorkflowID
+                WHERE A.CRID = @CRID
+                  AND WS.StepOrder IN (1, 9)
+                  AND WS.Active = 1
+                  AND W.WorkflowName = 'Development CR Workflow'
+                  AND W.Active = 1
+                  AND A.Active = 1
+                ORDER BY A.ApprovalID DESC;";
+
+            var ccParams = new DynamicParameters();
+            ccParams.Add("@CRID", crId);
+
+            var ccUsersTable = _connectionService.ReturnWithPara(
+                getCcUsersSql,
+                ccParams);
+
+            var ccEmployeeIds = new HashSet<string>(
+                StringComparer.OrdinalIgnoreCase);
+
+            if (ccUsersTable != null)
+            {
+                foreach (DataRow row in ccUsersTable.Rows)
+                {
+                    int stepOrder = Convert.ToInt32(row["StepOrder"]);
+
+                    string assignedBy = row["AssignedBy"]?.ToString()?.Trim();
+                    string assignedTo = row["AssignedTo"]?.ToString()?.Trim();
+
+                    // StepOrder 1 - AssignedBy
+                    if (stepOrder == 1 &&
+                        !string.IsNullOrWhiteSpace(assignedBy))
+                    {
+                        ccEmployeeIds.Add(assignedBy);
+                    }
+
+                    // StepOrder 1 and 9 - AssignedTo
+                    if ((stepOrder == 1 || stepOrder == 9) &&
+                        !string.IsNullOrWhiteSpace(assignedTo))
+                    {
+                        ccEmployeeIds.Add(assignedTo);
+                    }
+                }
+            }
+
+            // Prepare CC email list
             List<string> ccEmails = new List<string>
             {
-                "dilushac@abc.com",
-                "nipunish@abc.com"
+                "dilushac@vallibelfinance.com",
+                "nipunish@vallibelfinance.com"
             };
+
+            // Resolve employee IDs to email addresses
+            foreach (string employeeId in ccEmployeeIds)
+            {
+                var ccUser = GetUser(employeeId);
+
+                if (ccUser != null &&
+                    !string.IsNullOrWhiteSpace(ccUser.Email))
+                {
+                    ccEmails.Add(ccUser.Email.Trim());
+                }
+            }
+
+            // Remove duplicate email addresses
+            ccEmails = ccEmails
+                .Where(email => !string.IsNullOrWhiteSpace(email))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
             var emailRequest = new EmailRequest
             {
@@ -5948,16 +6555,19 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             if (requestedByUser == null)
                 throw new Exception("StepOrder 10 user details could not be found.");
 
-            // Get all AssignedTo users across all workflow steps.
+            // Get all AssignedTo users from StepOrders 1 to 10.
             const string assignedUsersSql = @"
-                SELECT DISTINCT A.AssignedTo, A.StepID
+                SELECT DISTINCT A.AssignedTo
                 FROM [CRManagementDB].[dbo].[Approval] A
                 INNER JOIN [CRManagementDB].[dbo].[WorkflowStep] WS
                     ON A.StepID = WS.StepID
                 INNER JOIN [CRManagementDB].[dbo].[Workflow] W
                     ON WS.WorkflowID = W.WorkflowID
                 WHERE A.CRID = @CRID
+                  AND WS.StepOrder BETWEEN 1 AND 10
+                  AND WS.Active = 1
                   AND W.WorkflowName = 'Development CR Workflow'
+                  AND W.Active = 1
                   AND A.Active = 1
                   AND A.AssignedTo IS NOT NULL
                   AND LTRIM(RTRIM(A.AssignedTo)) <> '';";
@@ -5975,12 +6585,11 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
             );
 
             var recipientNames = new List<string>();
-            var notificationRecipients = new List<(string EmpNo, string Email, int StepId)>();
 
             if (assignedUsersTable != null &&
                 assignedUsersTable.Rows.Count > 0)
             {
-                foreach (System.Data.DataRow row in assignedUsersTable.Rows)
+                foreach (DataRow row in assignedUsersTable.Rows)
                 {
                     string assignedEmpId = CleanEmployeeId(
                         row["AssignedTo"]?.ToString() ?? string.Empty
@@ -5997,59 +6606,41 @@ namespace VF_CR_Management_System.Business.ChangeRequestHandler
                     if (!string.IsNullOrWhiteSpace(assignToUser.FullName) &&
                         !recipientNames.Contains(
                             assignToUser.FullName,
-                            StringComparer.OrdinalIgnoreCase
-                        ))
+                            StringComparer.OrdinalIgnoreCase))
                     {
                         recipientNames.Add(assignToUser.FullName);
                     }
 
                     if (!string.IsNullOrWhiteSpace(assignToUser.Email))
                     {
-                        string recipientEmail = assignToUser.Email.Trim();
-                        recipientEmails.Add(recipientEmail);
-
-                        int recipientStepId = Convert.ToInt32(row["StepID"]);
-                        if (!notificationRecipients.Any(x =>
-                            string.Equals(x.EmpNo, assignedEmpId, StringComparison.OrdinalIgnoreCase) &&
-                            string.Equals(x.Email, recipientEmail, StringComparison.OrdinalIgnoreCase) &&
-                            x.StepId == recipientStepId))
-                        {
-                            notificationRecipients.Add(
-                                (assignedEmpId, recipientEmail, recipientStepId));
-                        }
+                        recipientEmails.Add(assignToUser.Email.Trim());
                     }
                 }
             }
 
             if (recipientEmails.Count == 0)
+            {
                 throw new Exception(
-                    "No valid email recipients were found for the workflow."
+                    "No valid email recipients were found for workflow StepOrders 1 to 10."
                 );
+            }
 
             // Set email model values.
             cr.RequestedBy = requestedByUser.FullName;
             cr.ApproverUserName = string.Join(", ", recipientNames);
 
-            List<string> ccEmails = new List<string>
-            {
-                "dilushac@abc.com",
-                "nipunish@abc.com"
-            };
-
+            // Send email to all workflow users. No CC.
             var emailRequest = new EmailRequest
             {
                 To = string.Join(",", recipientEmails),
                 Subject = "CR Management System | Change Request Successfully Deployed",
                 TemplateName = "ReleaseClosure",
-                ccEmailsModel = ccEmails,
+                ccEmailsModel = new List<string>(),
                 Model = crId,
                 CrModel = cr
             };
 
             await _emailService.SendAsync(emailRequest);
-            //InsertEmailNotification(
-            //    crId, empNo, GetStepIdByOrder(10),
-            //    "Test", "ApprovalForLive");
 
             return true;
         }
